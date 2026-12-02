@@ -58,6 +58,10 @@ AGENT_ERROR_WARNING = (
     "User is not authorized to perform ecs:UpdateTaskProtection."
 )
 
+NOT_JSON_WARNING = (
+    "celery-keepalive could not protect the task: the agent's reply was not JSON"
+)
+
 # How long a silent agent keeps a request waiting: far longer than the step
 # should wait for it.
 AGENT_SILENCE_SECONDS = 10
@@ -170,3 +174,25 @@ def test_in_ecs_a_reply_reporting_a_problem_is_logged_as_a_warning(
         for record in caplog.records
         if record.levelno == logging.WARNING
     ] == [warning]
+
+
+def test_in_ecs_a_reply_that_is_not_json_is_logged_as_a_warning(
+    build_step: BuildStep,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_data(
+        "<html>Bad gateway</html>",
+    )
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    build_step()
+
+    task_prerun.send(sender=None, task_id=JOB_ID)
+    task_postrun.send(sender=None, task_id=JOB_ID)
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ] == [NOT_JSON_WARNING]

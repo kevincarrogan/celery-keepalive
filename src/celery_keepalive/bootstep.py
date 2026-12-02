@@ -97,7 +97,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
         regardless and the next check tries again."""
         try:
             self._send_protection()
-        except (OSError, AgentReportedProblem) as error:
+        except (OSError, ProtectionFailed) as error:
             logger.warning("celery-keepalive could not protect the task: %s", error)
 
     def _send_protection(self) -> None:
@@ -112,21 +112,25 @@ class KeepaliveStep(bootsteps.StartStopStep):
             method="PUT",
         )
         with urllib.request.urlopen(request, timeout=AGENT_TIMEOUT_SECONDS) as reply:
-            raise_for_reported_problem(json.load(reply))
+            try:
+                parsed = json.load(reply)
+            except ValueError as error:
+                raise ProtectionFailed("the agent's reply was not JSON") from error
+        raise_for_reported_problem(parsed)
 
 
-class AgentReportedProblem(Exception):
-    """The agent answered, but reported that it could not protect the task."""
+class ProtectionFailed(Exception):
+    """The agent answered, but not to say the task is protected."""
 
 
 def raise_for_reported_problem(reply: dict[str, dict[str, str]]) -> None:
     """The agent reports a problem as a "failure" or an "error" in its reply."""
     if "failure" in reply:
         failure = reply["failure"]
-        raise AgentReportedProblem(f"{failure['Reason']}: {failure['Detail']}")
+        raise ProtectionFailed(f"{failure['Reason']}: {failure['Detail']}")
     if "error" in reply:
         error = reply["error"]
-        raise AgentReportedProblem(f"{error['Code']}: {error['Message']}")
+        raise ProtectionFailed(f"{error['Code']}: {error['Message']}")
 
 
 class Consumer(Protocol):
