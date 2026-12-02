@@ -4,7 +4,8 @@ Runs real Celery workers in Docker Compose: one without ECS_AGENT_URI set,
 one with it.
 """
 
-from conftest import wait_for, worker_logs
+from conftest import wait_for
+from conftest import worker_logs
 from testcontainers.compose import DockerCompose
 
 DISABLED_MESSAGE = "celery-keepalive disabled: ECS_AGENT_URI is not set"
