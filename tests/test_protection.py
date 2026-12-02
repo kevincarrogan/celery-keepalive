@@ -1,17 +1,15 @@
-import logging
+"""In ECS, the step keeps the task protected while each job runs."""
+
 import time
-from dataclasses import dataclass
 
 import pytest
-from celery import Celery
 from celery.signals import task_postrun
 from celery.signals import task_prerun
 from pytest_httpserver import HTTPServer
 
 from celery_keepalive import DEFAULT_PROTECTION_MINUTES
 from celery_keepalive import KeepaliveStep
-
-DISABLED_MESSAGE = "celery-keepalive disabled: ECS_AGENT_URI is not set"
+from tests.conftest import FakeWorker
 
 AGENT_HOST = "127.0.0.1"
 AGENT_PORT = 8001
@@ -43,50 +41,10 @@ SHORT_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 3
 AFTER_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 5
 
 
-@dataclass(frozen=True)
-class FakeWorker:
-    """Stands in for the worker Celery builds the step with.
-
-    The step reads its settings from the worker's Celery app config.
-    """
-
-    app: Celery
-
-
-@pytest.fixture
-def worker() -> FakeWorker:
-    """A worker whose app has the default config, unless a test sets more."""
-    return FakeWorker(app=Celery())
-
-
 @pytest.fixture(scope="session")
 def httpserver_listen_address() -> tuple[str, int]:
     """The fake agent listens at ECS_AGENT_URI."""
     return (AGENT_HOST, AGENT_PORT)
-
-
-def test_outside_ecs_the_step_logs_once_that_it_is_disabled(
-    worker: FakeWorker,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    caplog.set_level(logging.INFO)
-
-    KeepaliveStep(worker)
-
-    assert caplog.messages == [DISABLED_MESSAGE]
-
-
-def test_in_ecs_the_step_logs_nothing(
-    worker: FakeWorker,
-    caplog: pytest.LogCaptureFixture,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    caplog.set_level(logging.INFO)
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-
-    KeepaliveStep(worker)
-
-    assert caplog.messages == []
 
 
 def test_in_ecs_a_starting_job_protects_the_task_for_the_default_period(
