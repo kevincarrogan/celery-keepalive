@@ -22,8 +22,7 @@ celery-keepalive uses ECS [task scale-in protection][protection] to stop that:
 
 [docs/design.md](docs/design.md) explains how it works.
 
-It is a work in progress. Scale-in is the first goal, and draining old workers
-during deployments comes next.
+It is a work in progress and hasn't had a release yet.
 
 [protection]: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-scale-in-protection.html
 
@@ -54,14 +53,17 @@ app = Celery("myapp")
 app.steps["worker"].add(KeepaliveStep)
 ```
 
-With the default [configuration](#configuration), each worker checks every 30
-seconds whether it is running a job. While it is, its ECS task is protected
-for the next 2 minutes, renewed on every check. An idle worker leaves
-protection alone, so within 2 minutes of the last job finishing the
-protection runs out and ECS can stop the task as normal.
+With the default [configuration](#configuration), each job protects its ECS
+task for the next 2 minutes as soon as it starts, and renews that every 30
+seconds until it finishes. Nothing removes protection: within 2 minutes of
+the last job finishing it runs out, and ECS can stop the task as normal.
 
-This also works when one ECS task runs several workers: the task stays
-protected while any of them is running a job.
+This also works when a worker runs several jobs at once, or one ECS task runs
+several workers: the task stays protected while any job is running.
+
+If the ECS agent fails or doesn't answer within a couple of seconds, the job
+runs regardless. The bootstep logs a warning and tries again at the next
+renewal.
 
 Outside ECS, such as in local development, the bootstep logs once that it is
 disabled and does nothing else. It tells the two apart by whether ECS has set
@@ -95,7 +97,7 @@ app.conf.keepalive_protection_minutes = 2
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `keepalive_check_interval` | `30` | Seconds between checks of whether the worker is busy. |
+| `keepalive_check_interval` | `30` | Seconds between renewals of a running job's protection. |
 | `keepalive_protection_minutes` | `2` | How long each protection lasts, and so how long an idle task stays protected. Must be longer than the check interval. |
 | `keepalive_version` | the `GIT_COMMIT` environment variable | The worker's version, which it announces when it starts. |
 

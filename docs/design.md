@@ -22,52 +22,65 @@ Each call resets the expiry rather than adding to it.
 
 ## Scale-in
 
-A Celery worker bootstep checks the worker in its main process, once every
-check interval. On each check:
+Each job protects the task for itself, using Celery's job signals:
 
-- If the worker is busy, it protects the task for the protection period.
-- If it is idle, it does nothing.
+- When a job starts (`task_prerun`), the bootstep protects the task for the
+  protection period, then starts a background thread for that job.
+- Every check interval, the thread renews the protection.
+- When the job finishes (`task_postrun`), its thread stops. Each running job
+  has its own thread and its own "finished" flag, keyed by the id Celery
+  gives the job, so overlapping jobs don't stop each other's renewals.
 
 The check interval is shorter than the protection period, so protection is
-renewed before it expires. Once the worker goes idle, or hangs or dies, it
-stops renewing, and protection lapses on its own.
+renewed before it expires. Once the last job finishes, renewals stop and
+protection lapses on its own.
 
-The worker never removes protection itself, because protection belongs to
-the ECS task, not the worker, and the last call wins. If a task runs several
-workers, an idle one removing protection would leave a busy one unprotected.
-Letting protection lapse keeps the task protected while any worker is busy,
-with no coordination between them. The cost is that an idle task stays
-protected for up to one protection period, so that period is kept short.
+Nothing removes protection, because protection belongs to the ECS task, not
+to a job or a worker, and the last call wins. If a task runs several jobs or
+workers, one removing protection would leave another unprotected. Each call
+sets the expiry to the same distance ahead, so no job can shorten another's
+protection, and letting it lapse needs no coordination. The cost is that an
+idle task stays protected for up to one protection period, so that period is
+kept short.
 
-The ECS-specific code is a small adapter behind an interface, so the rest of
-the library doesn't depend on ECS.
+### When things go wrong
+
+- **A job hangs:** its thread keeps renewing for as long as the job runs, so
+  the bootstep relies on Celery's `task_time_limit`. Celery kills a job that
+  runs past it, and the job's thread dies with the process.
+- **The worker dies:** its threads die with it, and protection lapses.
+- **The agent fails or goes quiet:** each call gives up after a couple of
+  seconds and logs a warning. The job runs regardless, and the next renewal
+  tries again.
+- **The worker stops:** the bootstep's `stop` hook stops it protecting new
+  jobs. Jobs still running, as in a warm shutdown, keep renewing until they
+  finish.
 
 ```mermaid
 sequenceDiagram
     participant Broker as Broker
-    participant Main as Worker main process<br/>(bootstep timer)
-    participant Pool as Worker pool<br/>(runs jobs)
+    participant Job as Job<br/>(in the worker pool)
+    participant Thread as Job's renewal thread
     participant Agent as ECS agent<br/>(in the task)
     participant ECS as ECS service
 
-    Broker->>Pool: Deliver job
-    Main->>Main: Tick: busy
-    Main->>Agent: Protect
+    Broker->>Job: Deliver job
+    Job->>Agent: Starts: protect
+    Job->>Thread: Start renewing
     Note over ECS: Scales in, skips this protected task
-    Main->>Main: Tick: still busy
-    Main->>Agent: Protect again (resets expiry)
-    Pool->>Broker: Job done, acknowledge
-    Main->>Main: Tick: idle, does nothing
-    Note over Agent: Protection lapses
-    ECS->>Main: Scales in: SIGTERM, warm shutdown
+    Thread->>Agent: Check interval: protect again (resets expiry)
+    Job->>Thread: Finished: stop renewing
+    Job->>Broker: Acknowledge
+    Note over Agent: No more renewals, protection lapses
+    ECS->>Job: Scales in: SIGTERM, warm shutdown
 ```
 
 ## Deployments
 
 Protection alone stops a deployment from killing jobs, but it can also stop
 the deployment from finishing. A worker on the old version keeps taking new
-jobs from the queue, so while there is steady work it never goes idle, its
-protection never lapses, and it is never replaced.
+jobs from the queue, and each one protects its task again, so while there is
+steady work its protection never lapses and it is never replaced.
 
 Old workers notice that a new version is out and drain, using only the
 Celery broker:
