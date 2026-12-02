@@ -11,7 +11,7 @@ from celery.app.control import Control
 from celery.worker.control import Panel
 from kombu import Queue
 
-from celery_keepalive import KeepaliveStep
+from tests.conftest import BuildStep
 from tests.conftest import FakeWorker
 
 # The worker's version, as a deployment would set it.
@@ -106,14 +106,14 @@ def remote_control(worker: FakeWorker) -> FakeRemoteControl:
 
 
 def test_in_ecs_a_starting_worker_announces_its_version(
-    worker: FakeWorker,
+    build_step: BuildStep,
     remote_control: FakeRemoteControl,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
     monkeypatch.setenv("GIT_COMMIT", VERSION)
 
-    KeepaliveStep(worker)
+    build_step()
 
     assert remote_control.broadcasts == [(VERSION_ANNOUNCED, {"version": VERSION})]
 
@@ -144,13 +144,14 @@ def test_a_worker_with_no_version_keeps_taking_jobs_whatever_it_hears(
 
 def test_in_ecs_a_starting_worker_announces_its_configured_version(
     worker: FakeWorker,
+    build_step: BuildStep,
     remote_control: FakeRemoteControl,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
     worker.app.conf.keepalive_version = CONFIGURED_VERSION
 
-    KeepaliveStep(worker)
+    build_step()
 
     assert remote_control.broadcasts == [
         (VERSION_ANNOUNCED, {"version": CONFIGURED_VERSION}),
@@ -171,12 +172,12 @@ def test_a_worker_with_a_configured_version_drains_on_hearing_another(
 
 
 def test_in_ecs_a_starting_worker_with_no_version_announces_nothing(
-    worker: FakeWorker,
+    build_step: BuildStep,
     remote_control: FakeRemoteControl,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
 
-    KeepaliveStep(worker)
+    build_step()
 
     assert remote_control.broadcasts == []

@@ -8,9 +8,9 @@ from celery.signals import task_prerun
 from pytest_httpserver import HTTPServer
 
 from celery_keepalive import DEFAULT_PROTECTION_MINUTES
-from celery_keepalive import KeepaliveStep
 from tests.conftest import ECS_AGENT_URI
 from tests.conftest import PROTECTION_PATH
+from tests.conftest import BuildStep
 from tests.conftest import FakeWorker
 
 # The ids Celery gives jobs, sent with each job's signals.
@@ -38,14 +38,13 @@ AFTER_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 5
 
 
 def test_in_ecs_a_starting_job_protects_the_task_for_the_default_period(
-    worker: FakeWorker,
+    build_step: BuildStep,
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
     monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
-    # Kept alive, as the worker keeps its steps.
-    step = KeepaliveStep(worker)  # noqa: F841
+    build_step()
 
     task_prerun.send(sender=None, task_id=JOB_ID)
     task_postrun.send(sender=None, task_id=JOB_ID)
@@ -61,14 +60,14 @@ def test_in_ecs_a_starting_job_protects_the_task_for_the_default_period(
 
 def test_in_ecs_a_starting_job_protects_the_task_for_the_configured_period(
     worker: FakeWorker,
+    build_step: BuildStep,
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
     monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
     worker.app.conf.keepalive_protection_minutes = CONFIGURED_PROTECTION_MINUTES
-    # Kept alive, as the worker keeps its steps.
-    step = KeepaliveStep(worker)  # noqa: F841
+    build_step()
 
     task_prerun.send(sender=None, task_id=JOB_ID)
     task_postrun.send(sender=None, task_id=JOB_ID)
@@ -87,14 +86,14 @@ def test_in_ecs_a_starting_job_protects_the_task_for_the_configured_period(
 
 def test_in_ecs_a_running_job_renews_its_tasks_protection(
     worker: FakeWorker,
+    build_step: BuildStep,
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
     monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
     worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
-    # Kept alive, as the worker keeps its steps.
-    step = KeepaliveStep(worker)  # noqa: F841
+    build_step()
 
     task_prerun.send(sender=None, task_id=JOB_ID)
     deadline = time.monotonic() + RENEWAL_TIMEOUT_SECONDS
@@ -116,14 +115,14 @@ def test_in_ecs_a_running_job_renews_its_tasks_protection(
 
 def test_in_ecs_a_finished_job_stops_renewing_its_tasks_protection(
     worker: FakeWorker,
+    build_step: BuildStep,
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
     monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
     worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
-    # Kept alive, as the worker keeps its steps.
-    step = KeepaliveStep(worker)  # noqa: F841
+    build_step()
     task_prerun.send(sender=None, task_id=JOB_ID)
     time.sleep(SHORT_JOB_SECONDS)
 
@@ -136,14 +135,14 @@ def test_in_ecs_a_finished_job_stops_renewing_its_tasks_protection(
 
 def test_in_ecs_overlapping_jobs_stop_renewing_once_both_finish(
     worker: FakeWorker,
+    build_step: BuildStep,
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
     monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
     worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
-    # Kept alive, as the worker keeps its steps.
-    step = KeepaliveStep(worker)  # noqa: F841
+    build_step()
     task_prerun.send(sender=None, task_id=FIRST_JOB_ID)
     task_prerun.send(sender=None, task_id=SECOND_JOB_ID)
     time.sleep(SHORT_JOB_SECONDS)
@@ -154,3 +153,21 @@ def test_in_ecs_overlapping_jobs_stop_renewing_once_both_finish(
     time.sleep(AFTER_JOB_SECONDS)
 
     assert len(httpserver.log) == requests_once_both_finished
+
+
+def test_in_ecs_once_its_worker_stops_the_step_protects_no_new_jobs(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    step = build_step()
+    # As Celery does when the worker stops.
+    step.stop(worker)
+
+    task_prerun.send(sender=None, task_id=JOB_ID)
+    task_postrun.send(sender=None, task_id=JOB_ID)
+
+    assert httpserver.log == []

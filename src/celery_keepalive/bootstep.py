@@ -42,7 +42,7 @@ class Worker(Protocol):
     def app(self) -> Celery: ...
 
 
-class KeepaliveStep(bootsteps.Step):
+class KeepaliveStep(bootsteps.StartStopStep):
     """Keeps ECS from stopping the worker's task while it is running a job."""
 
     def __init__(self, worker: Worker, **kwargs: object) -> None:
@@ -69,6 +69,11 @@ class KeepaliveStep(bootsteps.Step):
                 VERSION_ANNOUNCED,
                 arguments={"version": version},
             )
+
+    def stop(self, worker: Worker) -> None:
+        """Takes on no new jobs once the worker stops. Jobs still running,
+        as in a warm shutdown, keep renewing until they finish."""
+        task_prerun.disconnect(self._start_protecting)
 
     def _start_protecting(self, task_id: str, **kwargs: object) -> None:
         self._protect()

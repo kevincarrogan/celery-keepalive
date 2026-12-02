@@ -10,9 +10,9 @@ from pytest_httpserver import HTTPServer
 from werkzeug import Request
 from werkzeug import Response
 
-from celery_keepalive import KeepaliveStep
 from tests.conftest import ECS_AGENT_URI
 from tests.conftest import PROTECTION_PATH
+from tests.conftest import BuildStep
 from tests.conftest import FakeWorker
 
 # The id Celery gives the job, sent with its signals.
@@ -37,6 +37,7 @@ AGENT_SILENCE_SECONDS = 10
 
 def test_in_ecs_a_failed_renewal_does_not_stop_later_renewals(
     worker: FakeWorker,
+    build_step: BuildStep,
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -47,8 +48,7 @@ def test_in_ecs_a_failed_renewal_does_not_stop_later_renewals(
         ).respond_with_json({}, status=status)
     monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
     worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
-    # Kept alive, as the worker keeps its steps.
-    step = KeepaliveStep(worker)  # noqa: F841
+    build_step()
 
     task_prerun.send(sender=None, task_id=JOB_ID)
     deadline = time.monotonic() + REQUESTS_TIMEOUT_SECONDS
@@ -64,6 +64,7 @@ def test_in_ecs_a_failed_renewal_does_not_stop_later_renewals(
 
 def test_in_ecs_a_failed_first_protection_still_renews(
     worker: FakeWorker,
+    build_step: BuildStep,
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -74,8 +75,7 @@ def test_in_ecs_a_failed_first_protection_still_renews(
         ).respond_with_json({}, status=status)
     monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
     worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
-    # Kept alive, as the worker keeps its steps.
-    step = KeepaliveStep(worker)  # noqa: F841
+    build_step()
 
     task_prerun.send(sender=None, task_id=JOB_ID)
     deadline = time.monotonic() + REQUESTS_TIMEOUT_SECONDS
@@ -90,7 +90,7 @@ def test_in_ecs_a_failed_first_protection_still_renews(
 
 
 def test_in_ecs_an_agent_that_never_answers_does_not_hold_up_a_job(
-    worker: FakeWorker,
+    build_step: BuildStep,
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -104,8 +104,7 @@ def test_in_ecs_an_agent_that_never_answers_does_not_hold_up_a_job(
         stay_silent,
     )
     monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
-    # Kept alive, as the worker keeps its steps.
-    step = KeepaliveStep(worker)  # noqa: F841
+    build_step()
 
     started = time.monotonic()
     task_prerun.send(sender=None, task_id=JOB_ID)

@@ -1,10 +1,13 @@
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Protocol
 from unittest import mock
 
 import pytest
 from celery import Celery
+
+from celery_keepalive import KeepaliveStep
 
 # Where the fake agent listens, standing in for the one ECS runs in each task.
 AGENT_HOST = "127.0.0.1"
@@ -41,3 +44,24 @@ def worker() -> FakeWorker:
 def httpserver_listen_address() -> tuple[str, int]:
     """The fake agent listens at ECS_AGENT_URI."""
     return (AGENT_HOST, AGENT_PORT)
+
+
+class BuildStep(Protocol):
+    def __call__(self) -> KeepaliveStep: ...
+
+
+@pytest.fixture
+def build_step(worker: FakeWorker) -> Iterator[BuildStep]:
+    """Builds the step for the worker, as Celery does when the worker starts,
+    and stops it afterwards, as Celery does when the worker stops. Stopping
+    keeps one test's step from reacting to the next test's jobs."""
+    steps: list[KeepaliveStep] = []
+
+    def build() -> KeepaliveStep:
+        step = KeepaliveStep(worker)
+        steps.append(step)
+        return step
+
+    yield build
+    for step in steps:
+        step.stop(worker)
