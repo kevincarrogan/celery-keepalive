@@ -13,7 +13,7 @@ timeout (at most 120 seconds on Fargate), so long-running jobs are killed.
 celery-keepalive uses ECS [task scale-in protection][protection] to stop that:
 
 - **Scale-in:** while a worker is running a job, ECS won't pick its task to
-  stop. Once the worker is idle, ECS can stop it as normal.
+  stop. Shortly after the worker goes idle, ECS can stop it as normal.
 - **Deployments:** workers on the old version stop taking new jobs, finish the
   ones they have, and are then replaced.
 - **Failure:** if a worker hangs or dies, the protection runs out on its own,
@@ -51,10 +51,14 @@ app = Celery("myapp")
 app.steps["worker"].add(KeepaliveStep)
 ```
 
-With the default [configuration](#configuration), each worker checks every 2
-minutes whether it is running a job. While it is, its ECS task is protected
-for the next 10 minutes, renewed on every check. Once it is idle, protection
-is removed and ECS can stop the task as normal.
+With the default [configuration](#configuration), each worker checks every 30
+seconds whether it is running a job. While it is, its ECS task is protected
+for the next 2 minutes, renewed on every check. An idle worker leaves
+protection alone, so within 2 minutes of the last job finishing the
+protection runs out and ECS can stop the task as normal.
+
+This also works when one ECS task runs several workers: the task stays
+protected while any of them is running a job.
 
 Outside ECS, such as in local development, the bootstep logs once that it is
 disabled and does nothing else. It tells the two apart by whether ECS has set
@@ -65,14 +69,14 @@ disabled and does nothing else. It tells the two apart by whether ECS has set
 Settings go in your Celery config, alongside the rest:
 
 ```python
-app.conf.keepalive_check_interval = 120  # seconds
-app.conf.keepalive_protection_minutes = 10
+app.conf.keepalive_check_interval = 30  # seconds
+app.conf.keepalive_protection_minutes = 2
 ```
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `keepalive_check_interval` | `120` | Seconds between checks of whether the worker is busy. |
-| `keepalive_protection_minutes` | `10` | How long each protection lasts. Must be longer than the check interval. |
+| `keepalive_check_interval` | `30` | Seconds between checks of whether the worker is busy. |
+| `keepalive_protection_minutes` | `2` | How long each protection lasts, and so how long an idle task stays protected. Must be longer than the check interval. |
 
 Deployments will add settings for the worker's version (read from
 `GIT_COMMIT` by default) and for where the deployed version is published.

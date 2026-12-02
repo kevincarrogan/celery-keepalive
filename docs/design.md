@@ -26,11 +26,18 @@ A Celery worker bootstep checks the worker in its main process, once every
 check interval. On each check:
 
 - If the worker is busy, it protects the task for the protection period.
-- If it is idle, it removes protection.
+- If it is idle, it does nothing.
 
 The check interval is shorter than the protection period, so protection is
-renewed before it expires. If a worker hangs or dies, it stops renewing, and
-its protection lapses on its own.
+renewed before it expires. Once the worker goes idle, or hangs or dies, it
+stops renewing, and protection lapses on its own.
+
+The worker never removes protection itself, because protection belongs to
+the ECS task, not the worker, and the last call wins. If a task runs several
+workers, an idle one removing protection would leave a busy one unprotected.
+Letting protection lapse keeps the task protected while any worker is busy,
+with no coordination between them. The cost is that an idle task stays
+protected for up to one protection period, so that period is kept short.
 
 The ECS-specific code is a small adapter behind an interface, so the rest of
 the library doesn't depend on ECS.
@@ -50,8 +57,8 @@ sequenceDiagram
     Main->>Main: Tick: still busy
     Main->>Agent: Protect again (resets expiry)
     Pool->>Broker: Job done, acknowledge
-    Main->>Main: Tick: idle
-    Main->>Agent: Unprotect
+    Main->>Main: Tick: idle, does nothing
+    Note over Agent: Protection lapses
     ECS->>Main: Scales in: SIGTERM, warm shutdown
 ```
 
@@ -59,8 +66,8 @@ sequenceDiagram
 
 Protection alone stops a deployment from killing jobs, but it can also stop
 the deployment from finishing. A worker on the old version keeps taking new
-jobs from the queue, so while there is steady work it never goes idle, never
-unprotects, and is never replaced.
+jobs from the queue, so while there is steady work it never goes idle, its
+protection never lapses, and it is never replaced.
 
 Old workers notice that a new version is out and drain:
 
@@ -71,8 +78,8 @@ Old workers notice that a new version is out and drain:
 3. On each check, the worker compares the two. If they differ, it cancels its
    queue consumers with Celery's own `cancel_task_queue`, so it takes no new
    jobs.
-4. It finishes the jobs it already has, goes idle and unprotects. ECS then
-   replaces it with a worker on the new version.
+4. It finishes the jobs it already has and goes idle, and its protection
+   lapses. ECS then replaces it with a worker on the new version.
 
 ```mermaid
 sequenceDiagram
@@ -93,7 +100,7 @@ sequenceDiagram
     Main->>Broker: Cancel queue consumers
     Main->>Agent: Still busy: protect again
     Pool->>Broker: Job done, acknowledge
-    Main->>Main: Tick: idle
-    Main->>Agent: Unprotect
+    Main->>Main: Tick: idle, does nothing
+    Note over Agent: Protection lapses
     ECS->>Main: Replaces task: SIGTERM, warm shutdown
 ```
