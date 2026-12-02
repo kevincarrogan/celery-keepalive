@@ -52,7 +52,7 @@ typecheck:
 
 # The CI gate
 [group('quality')]
-check: format-check lint typecheck test
+check: format-check lint typecheck test test-e2e
 
 # Remove caches and the local env
 [group('quality')]

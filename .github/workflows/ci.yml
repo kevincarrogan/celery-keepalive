@@ -1,4 +1,4 @@
-# just check on every push to main and every pull request.
+# just check on every push to main and every pull request, e2e tests included.
 name: CI
 
 on:
