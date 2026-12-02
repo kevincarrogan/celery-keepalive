@@ -65,6 +65,23 @@ Outside ECS, such as in local development, the bootstep logs once that it is
 disabled and does nothing else. It tells the two apart by whether ECS has set
 `ECS_AGENT_URI`.
 
+### Deployments
+
+When a worker starts, it tells the other workers its version over your Celery
+broker. A worker that hears a different version stops taking new jobs and
+finishes the ones it has. Its protection then runs out, and ECS replaces it.
+Whichever version started most recently wins, so a rollback works the same
+way.
+
+A worker's version comes from `keepalive_version`, which defaults to the
+`GIT_COMMIT` environment variable. A worker with no version neither announces
+itself nor drains.
+
+One catch: if a release's new workers start, announce themselves and then
+crash, the old workers have already stopped taking jobs. Jobs wait on the
+queue, and nothing is lost, until ECS rolls the deployment back or you deploy
+again.
+
 ## Configuration
 
 Settings go in your Celery config, alongside the rest:
@@ -78,9 +95,7 @@ app.conf.keepalive_protection_minutes = 2
 | --- | --- | --- |
 | `keepalive_check_interval` | `30` | Seconds between checks of whether the worker is busy. |
 | `keepalive_protection_minutes` | `2` | How long each protection lasts, and so how long an idle task stays protected. Must be longer than the check interval. |
-
-Deployments will add settings for the worker's version (read from
-`GIT_COMMIT` by default) and for where the deployed version is published.
+| `keepalive_version` | the `GIT_COMMIT` environment variable | The worker's version, which it announces when it starts. |
 
 ## Recommended Celery settings
 

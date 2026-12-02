@@ -69,38 +69,41 @@ the deployment from finishing. A worker on the old version keeps taking new
 jobs from the queue, so while there is steady work it never goes idle, its
 protection never lapses, and it is never replaced.
 
-Old workers notice that a new version is out and drain:
+Old workers notice that a new version is out and drain, using only the
+Celery broker:
 
-1. Each worker knows the version it is running, read from the version
-   variable.
-2. The deploy pipeline publishes the version it is rolling out to the version
-   store.
-3. On each check, the worker compares the two. If they differ, it cancels its
-   queue consumers with Celery's own `cancel_task_queue`, so it takes no new
-   jobs.
-4. It finishes the jobs it already has and goes idle, and its protection
-   lapses. ECS then replaces it with a worker on the new version.
+1. Each worker knows the version it is running, from `keepalive_version`
+   (the `GIT_COMMIT` environment variable by default).
+2. When a worker starts, it broadcasts its version to the other workers
+   through Celery's remote control.
+3. A worker that hears a version different from its own cancels its queue
+   consumers, so it takes no new jobs.
+4. It finishes the jobs it already has. Their renewals stop and its
+   protection lapses. ECS then replaces it with a worker on the new version.
+
+The most recently started version wins, so a rollback drains the newer
+workers the same way. No deploy pipeline step or AWS API call is needed.
+
+The catch is a release whose new workers start, announce themselves, then
+crash: the old workers have already drained. Jobs wait on the queue until ECS
+rolls back or a fixed release is deployed. A later version could wait until
+it has heard a new version for a while before draining.
 
 ```mermaid
 sequenceDiagram
-    participant Deploy as Deploy pipeline
-    participant Store as Version store
+    participant New as New worker
     participant Broker as Broker
-    participant Main as Old worker main process<br/>(bootstep timer)
-    participant Pool as Old worker pool<br/>(runs jobs)
-    participant Agent as ECS agent<br/>(in the task)
+    participant Old as Old worker
+    participant Agent as ECS agent<br/>(in the old task)
     participant ECS as ECS service
 
-    Note over Pool: Running a job, task is protected
-    Deploy->>Store: Publish new version
-    Deploy->>ECS: Start deployment
-    Note over ECS: Waits for this protected task
-    Main->>Store: Tick: read current version
-    Main->>Main: Differs from own version
-    Main->>Broker: Cancel queue consumers
-    Main->>Agent: Still busy: protect again
-    Pool->>Broker: Job done, acknowledge
-    Main->>Main: Tick: idle, does nothing
-    Note over Agent: Protection lapses
-    ECS->>Main: Replaces task: SIGTERM, warm shutdown
+    Note over Old: Running a job, task is protected
+    ECS->>New: Deployment starts a new task
+    New->>Broker: Broadcast own version
+    Broker->>Old: New version announced
+    Old->>Broker: Cancel queue consumers
+    Old->>Agent: Job still running: renew protection
+    Old->>Broker: Job done, acknowledge
+    Note over Agent: No more renewals, protection lapses
+    ECS->>Old: Replaces task: SIGTERM, warm shutdown
 ```
