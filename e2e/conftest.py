@@ -1,4 +1,5 @@
 import json
+import subprocess
 import time
 import urllib.request
 import uuid
@@ -91,7 +92,10 @@ def send_job(stack: DockerCompose, worker: str) -> SendJob:
 
 
 class TimedJob(NamedTuple):
-    """The files a timed job writes: its first step, and its last."""
+    """The files a timed job writes: its first step, and its last.
+
+    The finished-file holds the version of the worker that ran the job.
+    """
 
     started_file: Path
     finished_file: Path
@@ -184,3 +188,30 @@ def scale_in(
         )
 
     return scale
+
+
+class DeployNewVersion(Protocol):
+    def __call__(self) -> None: ...
+
+
+@pytest.fixture
+def deploy_new_version(stack: DockerCompose) -> Iterator[DeployNewVersion]:
+    """Starts the new version's worker, as a deployment would, and waits
+    until it is ready. Removes it again afterwards, since it sits outside
+    the stack's default services."""
+    compose = [*stack.docker_compose_command(), "--profile", "deployment"]
+
+    def run(*args: str) -> None:
+        subprocess.run(
+            [*compose, *args],
+            cwd=Path(__file__).parent,
+            check=True,
+            capture_output=True,
+        )
+
+    def deploy() -> None:
+        run("up", "--detach", "new-worker")
+        wait_for(lambda: " ready." in stack.get_logs("new-worker")[0])
+
+    yield deploy
+    run("rm", "--stop", "--force", "new-worker")

@@ -1,6 +1,9 @@
 name: celery_keepalive_e2e
 
 x-worker: &worker
+  # One image for every worker, so a worker started later (new-worker) runs
+  # the same build as the rest of the stack.
+  image: celery_keepalive_e2e-worker
   build:
     context: ..
     dockerfile: e2e/Dockerfile
@@ -48,6 +51,32 @@ services:
       BROKER_URL: redis://redis:6379/2
       JOB_OUTPUT_DIR: /output
       ECS_AGENT_URI: http://wiremock:8080
+    depends_on:
+      - redis
+      - wiremock
+
+  # A deployment: the old version's worker runs from the start, and the
+  # new version's worker only when a test deploys it. They share a queue.
+  old-worker:
+    <<: *worker
+    environment:
+      BROKER_URL: redis://redis:6379/3
+      JOB_OUTPUT_DIR: /output
+      ECS_AGENT_URI: http://wiremock:8080
+      GIT_COMMIT: v1
+    depends_on:
+      - redis
+      - wiremock
+
+  new-worker:
+    <<: *worker
+    profiles:
+      - deployment
+    environment:
+      BROKER_URL: redis://redis:6379/3
+      JOB_OUTPUT_DIR: /output
+      ECS_AGENT_URI: http://wiremock:8080
+      GIT_COMMIT: v2
     depends_on:
       - redis
       - wiremock

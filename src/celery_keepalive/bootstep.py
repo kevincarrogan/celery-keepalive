@@ -3,17 +3,23 @@ import logging
 import os
 import threading
 import urllib.request
+from collections.abc import Callable
 from typing import Protocol
 
+import kombu
 from celery import Celery
 from celery import bootsteps
 from celery.signals import task_postrun
 from celery.signals import task_prerun
+from celery.worker.control import control_command
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROTECTION_MINUTES = 2
 DEFAULT_CHECK_INTERVAL_SECONDS = 30
+
+# The remote control command a worker broadcasts to announce its version.
+VERSION_ANNOUNCED = "keepalive_version_announced"
 
 
 class Worker(Protocol):
@@ -44,6 +50,12 @@ class KeepaliveStep(bootsteps.Step):
         self._jobs_finished: dict[str, threading.Event] = {}
         task_prerun.connect(self._start_protecting)
         task_postrun.connect(self._stop_protecting)
+        version = os.environ.get("GIT_COMMIT")
+        if version is not None:
+            worker.app.control.broadcast(
+                VERSION_ANNOUNCED,
+                arguments={"version": version},
+            )
 
     def _start_protecting(self, task_id: str, **kwargs: object) -> None:
         self._protect()
@@ -75,3 +87,36 @@ class KeepaliveStep(bootsteps.Step):
         )
         with urllib.request.urlopen(request):
             pass
+
+
+class Consumer(Protocol):
+    """The worker's consumer, which takes jobs from the broker."""
+
+    @property
+    def task_consumer(self) -> kombu.Consumer: ...
+
+    def call_soon(self, callback: Callable[..., object], *args: object) -> object: ...
+
+    def cancel_task_queue(self, queue: str) -> None: ...
+
+
+class ControlState(Protocol):
+    """What Celery passes a remote control command about the worker."""
+
+    @property
+    def consumer(self) -> Consumer: ...
+
+
+@control_command(name=VERSION_ANNOUNCED)
+def drain_on_another_version(
+    state: ControlState,
+    version: str,
+    **kwargs: object,
+) -> dict[str, str]:
+    """Stops this worker taking new jobs once another version has started."""
+    if version == os.environ.get("GIT_COMMIT"):
+        return {"ok": "same version"}
+    consumer = state.consumer
+    for queue in consumer.task_consumer.queues:
+        consumer.call_soon(consumer.cancel_task_queue, queue.name)
+    return {"ok": f"draining for version {version}"}

@@ -18,11 +18,12 @@ app.conf.keepalive_check_interval = 1
 @app.task
 def timed_job(started_name: str, finished_name: str, seconds: float) -> None:
     """Writes a file to show it started, runs for the given seconds, then
-    writes another to show it finished."""
+    writes another to show it finished, holding the version of the worker
+    that ran it."""
     output = Path(os.environ["JOB_OUTPUT_DIR"])
     (output / started_name).touch()
     time.sleep(seconds)
-    (output / finished_name).touch()
+    (output / finished_name).write_text(os.environ.get("GIT_COMMIT", ""))
 
 
 # Short, so a test can see Celery kill a job that hangs.

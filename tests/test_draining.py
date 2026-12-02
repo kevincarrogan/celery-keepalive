@@ -1,0 +1,126 @@
+"""During a deployment, workers tell each other their versions so old ones drain."""
+
+from collections.abc import Callable
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from celery import Celery
+from celery.app.control import Control
+from celery.worker.control import Panel
+from kombu import Queue
+
+from celery_keepalive import KeepaliveStep
+from tests.conftest import FakeWorker
+
+# The worker's version, as a deployment would set it.
+VERSION = "v1"
+
+# A version other than VERSION, as a newer deployment's workers would have.
+OTHER_VERSION = "v2"
+
+# The queues the hearing worker consumes from.
+QUEUE_NAMES = ["celery", "reports"]
+
+# The command workers broadcast to announce their version to each other.
+VERSION_ANNOUNCED = "keepalive_version_announced"
+
+
+class FakeRemoteControl(Control):
+    """Stands in for Celery's remote control: records broadcasts, sends none."""
+
+    def __init__(self, app: Celery) -> None:
+        super().__init__(app)
+        self._broadcasts: list[tuple[str, dict[str, Any]]] = []
+
+    @property
+    def broadcasts(self) -> list[tuple[str, dict[str, Any]]]:
+        return list(self._broadcasts)
+
+    def broadcast(
+        self,
+        command: str,
+        arguments: Mapping[str, Any] | None = None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
+        self._broadcasts.append((command, dict(arguments or {})))
+
+
+class FakeConsumer:
+    """Stands in for the worker's consumer: runs scheduled calls straight
+    away, and records which queues it stops consuming from."""
+
+    def __init__(self, queue_names: list[str]) -> None:
+        self.task_consumer = FakeTaskConsumer([Queue(name) for name in queue_names])
+        self._cancelled_queues: list[str] = []
+
+    @property
+    def cancelled_queues(self) -> list[str]:
+        return list(self._cancelled_queues)
+
+    def call_soon(self, callback: Callable[..., object], *args: object) -> None:
+        callback(*args)
+
+    def cancel_task_queue(self, queue: str) -> None:
+        self._cancelled_queues.append(queue)
+
+
+@dataclass(frozen=True)
+class FakeTaskConsumer:
+    """The consumer's kombu consumer, holding the queues it consumes from."""
+
+    queues: list[Queue]
+
+
+@dataclass(frozen=True)
+class FakeControlState:
+    """Stands in for the state Celery passes a remote control command."""
+
+    consumer: FakeConsumer
+
+
+@pytest.fixture
+def consumer() -> FakeConsumer:
+    return FakeConsumer(QUEUE_NAMES)
+
+
+@pytest.fixture
+def worker() -> FakeWorker:
+    """A worker whose app uses the fake remote control."""
+    return FakeWorker(app=Celery(control=FakeRemoteControl))
+
+
+@pytest.fixture
+def remote_control(worker: FakeWorker) -> FakeRemoteControl:
+    """The worker's app's remote control, which is the fake."""
+    control = worker.app.control
+    assert isinstance(control, FakeRemoteControl)
+    return control
+
+
+def test_in_ecs_a_starting_worker_announces_its_version(
+    worker: FakeWorker,
+    remote_control: FakeRemoteControl,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+
+    KeepaliveStep(worker)
+
+    assert remote_control.broadcasts == [(VERSION_ANNOUNCED, {"version": VERSION})]
+
+
+def test_a_worker_that_hears_another_version_stops_taking_jobs(
+    consumer: FakeConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    # Celery runs a remote control command by looking it up by name.
+    handle_command = Panel.data[VERSION_ANNOUNCED]
+
+    handle_command(FakeControlState(consumer), version=OTHER_VERSION)
+
+    assert consumer.cancelled_queues == QUEUE_NAMES
