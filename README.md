@@ -95,15 +95,17 @@ app.conf.keepalive_check_interval = 30  # seconds
 app.conf.keepalive_protection_minutes = 2
 ```
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `keepalive_check_interval` | `30` | Seconds between renewals of a running job's protection. |
-| `keepalive_protection_minutes` | `2` | How long each protection lasts, and so how long an idle task stays protected. A whole number from 1 to 2880 (48 hours), ECS's limits, and longer than the check interval. |
-| `keepalive_version` | the `GIT_COMMIT` environment variable | The worker's version, which it announces when it starts. |
+| Setting                        | Default                               | What it does                                                                  |
+| ------------------------------ | ------------------------------------- | ----------------------------------------------------------------------------- |
+| `keepalive_check_interval`     | `30`                                  | Seconds between renewals of a running job's protection.                       |
+| `keepalive_protection_minutes` | `2`                                   | How long each protection lasts, and so how long an idle task stays protected. |
+| `keepalive_version`            | the `GIT_COMMIT` environment variable | The worker's version, which it announces when it starts.                      |
 
-A worker with a setting outside these limits refuses to start, with an error
-naming the setting. It checks them outside ECS too, so a bad value shows up in
-local development before it reaches a deployment.
+`keepalive_protection_minutes` must be a whole number from 1 to 2880 (48
+hours), which are ECS's limits, and `keepalive_check_interval` must be shorter
+than it. A worker with a setting outside these limits refuses to start, with
+an error naming the setting. It checks them outside ECS too, so a bad value
+shows up in local development before it reaches a deployment.
 
 ## Recommended Celery settings
 
