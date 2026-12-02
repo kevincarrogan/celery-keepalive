@@ -13,6 +13,6 @@ from conftest import wait_for
 def test_a_worker_runs_a_job_to_completion(
     run_timed_job: RunTimedJob,
 ) -> None:
-    finished_file = run_timed_job()
+    job = run_timed_job()
 
-    wait_for(finished_file.exists)
+    wait_for(job.finished_file.exists)

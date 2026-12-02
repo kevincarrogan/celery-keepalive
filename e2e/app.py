@@ -16,10 +16,13 @@ app.conf.keepalive_check_interval = 1
 
 
 @app.task
-def timed_job(name: str, seconds: float) -> None:
-    """Runs for the given seconds, then writes a file to show it finished."""
+def timed_job(started_name: str, finished_name: str, seconds: float) -> None:
+    """Writes a file to show it started, runs for the given seconds, then
+    writes another to show it finished."""
+    output = Path(os.environ["JOB_OUTPUT_DIR"])
+    (output / started_name).touch()
     time.sleep(seconds)
-    (Path(os.environ["JOB_OUTPUT_DIR"]) / name).touch()
+    (output / finished_name).touch()
 
 
 # Short, so a test can see Celery kill a job that hangs.

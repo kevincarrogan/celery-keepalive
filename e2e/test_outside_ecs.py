@@ -35,7 +35,7 @@ def test_outside_ecs_a_worker_still_logs_it_once_after_running_a_job(
     worker_logs: WorkerLogs,
     run_timed_job: RunTimedJob,
 ) -> None:
-    finished_file = run_timed_job()
-    wait_for(finished_file.exists)
+    job = run_timed_job()
+    wait_for(job.finished_file.exists)
 
     assert worker_logs().count(DISABLED_MESSAGE) == 1

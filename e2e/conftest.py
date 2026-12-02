@@ -1,10 +1,13 @@
 import json
 import time
+import urllib.request
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 from typing import Protocol
 
+import docker
 import pytest
 from testcontainers.compose import DockerCompose
 
@@ -87,21 +90,29 @@ def send_job(stack: DockerCompose, worker: str) -> SendJob:
     return send
 
 
+class TimedJob(NamedTuple):
+    """The files a timed job writes: its first step, and its last."""
+
+    started_file: Path
+    finished_file: Path
+
+
 class RunTimedJob(Protocol):
-    def __call__(self, seconds: float = 0) -> Path: ...
+    def __call__(self, seconds: float = 0) -> TimedJob: ...
 
 
 @pytest.fixture
 def run_timed_job(send_job: SendJob, job_output_dir: Path) -> RunTimedJob:
-    """Sends the worker a timed job that runs for the given seconds.
+    """Sends the worker a timed job that runs for the given seconds."""
 
-    Returns the file the job writes as its last step, to show it finished.
-    """
-
-    def run(seconds: float = 0) -> Path:
-        finished_file = job_output_dir / f"finished-{uuid.uuid4().hex}"
-        send_job("timed_job", finished_file.name, seconds)
-        return finished_file
+    def run(seconds: float = 0) -> TimedJob:
+        job_id = uuid.uuid4().hex
+        job = TimedJob(
+            started_file=job_output_dir / f"{job_id}-started",
+            finished_file=job_output_dir / f"{job_id}-finished",
+        )
+        send_job("timed_job", job.started_file.name, job.finished_file.name, seconds)
+        return job
 
     return run
 
@@ -118,3 +129,58 @@ def run_hanging_job(send_job: SendJob) -> RunHangingJob:
         send_job("hanging_job")
 
     return run
+
+
+@pytest.fixture
+def agent_admin_url(stack: DockerCompose) -> str:
+    """Where WireMock, playing the agent, answers questions about itself."""
+    host, port = stack.get_service_host_and_port("wiremock", 8080)
+    return f"http://{host}:{port}/__admin"
+
+
+class ProtectionState(Protocol):
+    def __call__(self) -> str: ...
+
+
+@pytest.fixture
+def protection_state(agent_admin_url: str) -> ProtectionState:
+    """What the agent holds for the task, as WireMock's scenario state."""
+
+    def read() -> str:
+        with urllib.request.urlopen(f"{agent_admin_url}/scenarios") as response:
+            (scenario,) = json.load(response)["scenarios"]
+        return str(scenario["state"])
+
+    return read
+
+
+# How long ECS gives a task to stop after SIGTERM before it sends SIGKILL.
+STOP_TIMEOUT_SECONDS = 5
+
+
+class ScaleIn(Protocol):
+    def __call__(self) -> None: ...
+
+
+@pytest.fixture
+def scale_in(
+    stack: DockerCompose,
+    worker: str,
+    protection_state: ProtectionState,
+) -> ScaleIn:
+    """Plays ECS scaling in the worker's task.
+
+    ECS never stops a protected task. Any other it stops with SIGTERM, then
+    SIGKILL once the stop timeout runs out.
+    """
+
+    def scale() -> None:
+        if protection_state() == "protected":
+            return
+        container_id = stack.get_container(worker).ID
+        assert container_id is not None
+        docker.from_env().containers.get(container_id).stop(
+            timeout=STOP_TIMEOUT_SECONDS,
+        )
+
+    return scale

@@ -10,11 +10,11 @@ import urllib.request
 from typing import Protocol
 
 import pytest
+from conftest import ProtectionState
 from conftest import RunHangingJob
 from conftest import RunTimedJob
 from conftest import WorkerLogs
 from conftest import wait_for
-from testcontainers.compose import DockerCompose
 
 PROTECTION_PATH = "/task-protection/v1/state"
 
@@ -45,29 +45,6 @@ CELERY_KILLED_THE_JOB = "Hard time limit"
 
 # How long the test watches for renewals after the job has finished.
 AFTER_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 5
-
-
-@pytest.fixture
-def agent_admin_url(stack: DockerCompose) -> str:
-    """Where WireMock, playing the agent, answers questions about itself."""
-    host, port = stack.get_service_host_and_port("wiremock", 8080)
-    return f"http://{host}:{port}/__admin"
-
-
-class ProtectionState(Protocol):
-    def __call__(self) -> str: ...
-
-
-@pytest.fixture
-def protection_state(agent_admin_url: str) -> ProtectionState:
-    """What the agent holds for the task, as WireMock's scenario state."""
-
-    def read() -> str:
-        with urllib.request.urlopen(f"{agent_admin_url}/scenarios") as response:
-            (scenario,) = json.load(response)["scenarios"]
-        return str(scenario["state"])
-
-    return read
 
 
 class ProtectRequests(Protocol):
@@ -128,8 +105,8 @@ def test_in_ecs_a_finished_job_stops_renewing_its_tasks_protection(
     run_timed_job: RunTimedJob,
     protect_requests: ProtectRequests,
 ) -> None:
-    finished_file = run_timed_job(seconds=SHORT_JOB_SECONDS)
-    wait_for(finished_file.exists)
+    job = run_timed_job(seconds=SHORT_JOB_SECONDS)
+    wait_for(job.finished_file.exists)
     # The job writes its finished-file just before Celery says it has finished.
     time.sleep(CHECK_INTERVAL_SECONDS)
     requests_once_finished = protect_requests()
@@ -159,10 +136,10 @@ def test_in_ecs_overlapping_jobs_stop_renewing_once_both_finish(
     run_timed_job: RunTimedJob,
     protect_requests: ProtectRequests,
 ) -> None:
-    short_job_finished = run_timed_job(seconds=SHORT_JOB_SECONDS)
-    long_job_finished = run_timed_job(seconds=LONG_JOB_SECONDS)
-    wait_for(short_job_finished.exists)
-    wait_for(long_job_finished.exists)
+    short_job = run_timed_job(seconds=SHORT_JOB_SECONDS)
+    long_job = run_timed_job(seconds=LONG_JOB_SECONDS)
+    wait_for(short_job.finished_file.exists)
+    wait_for(long_job.finished_file.exists)
     # The job writes its finished-file just before Celery says it has finished.
     time.sleep(CHECK_INTERVAL_SECONDS)
     requests_once_both_finished = protect_requests()
