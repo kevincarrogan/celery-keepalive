@@ -18,18 +18,21 @@ build:
 
 # Run the test suite
 [group('quality')]
+[positional-arguments]
 test *args:
-    uv run pytest {{args}}
+    uv run pytest "$@"
 
 # Run the end-to-end tests against a Docker Compose stack
 [group('quality')]
+[positional-arguments]
 test-e2e *args:
-    uv run pytest e2e {{args}}
+    uv run pytest e2e "$@"
 
 # Run every linter
 [group('quality')]
+[positional-arguments]
 lint *args:
-    uv run pre-commit run --all-files {{args}}
+    uv run pre-commit run --all-files "$@"
 
 # Format in place
 [group('quality')]
