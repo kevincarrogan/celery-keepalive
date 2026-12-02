@@ -1,2 +1,3 @@
-def hello() -> str:
-    return "Hello from celery-keepalive!"
+from celery_keepalive.bootstep import KeepaliveStep
+
+__all__ = ["KeepaliveStep"]

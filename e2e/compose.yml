@@ -1,0 +1,15 @@
+name: celery_keepalive_e2e
+
+services:
+  redis:
+    image: redis:8-alpine
+
+  worker:
+    build:
+      context: ..
+      dockerfile: e2e/Dockerfile
+    command: celery --app app worker --loglevel info
+    environment:
+      BROKER_URL: redis://redis:6379/0
+    depends_on:
+      - redis

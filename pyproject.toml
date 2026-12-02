@@ -9,7 +9,9 @@ authors = [
     { name = "Kevin Carrogan", email = "kevin@carrogan.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "celery>=5.7.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]
@@ -32,8 +34,10 @@ files = ["src", "tests"]
 
 [dependency-groups]
 dev = [
+    "celery-types>=0.26.0",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "testcontainers>=4.15.0",
 ]

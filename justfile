@@ -21,6 +21,11 @@ build:
 test *args:
     uv run pytest {{args}}
 
+# Run the end-to-end tests against a Docker Compose stack
+[group('quality')]
+test-e2e *args:
+    uv run pytest e2e {{args}}
+
 # Run every linter
 [group('quality')]
 lint *args:
