@@ -1,0 +1,109 @@
+# celery-keepalive
+
+Keeps ECS from stopping a Celery worker while it is running a job.
+
+## Background
+
+If you run Celery workers as an ECS service, ECS stops them when it scales in
+or replaces tasks during a deployment, whether or not they have work in
+flight.
+SIGTERM starts Celery's warm shutdown, but ECS sends SIGKILL after the stop
+timeout (at most 120 seconds on Fargate), so long-running jobs are killed.
+
+celery-keepalive uses ECS [task scale-in protection][protection] to stop that:
+
+- **Scale-in:** while a worker is running a job, ECS won't pick its task to
+  stop. Once the worker is idle, ECS can stop it as normal.
+- **Deployments:** workers on the old version stop taking new jobs, finish the
+  ones they have, and are then replaced.
+- **Failure:** if a worker hangs or dies, the protection runs out on its own,
+  so a broken worker never blocks scaling or deployments for long.
+
+[docs/design.md](docs/design.md) explains how it works.
+
+It is a work in progress. Scale-in is the first goal, and draining old workers
+during deployments comes next.
+
+[protection]: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-scale-in-protection.html
+
+## Install
+
+```sh
+uv add celery-keepalive
+```
+
+### Requirements
+
+- Python 3.12 or later
+- Celery workers running as ECS tasks, on Fargate or EC2
+- A task IAM role that allows `ecs:UpdateTaskProtection`
+
+## Usage
+
+Add the bootstep where you create your Celery app. In a Django project that is
+usually `proj/celery.py`:
+
+```python
+from celery import Celery
+from celery_keepalive import KeepaliveStep
+
+app = Celery("myapp")
+app.steps["worker"].add(KeepaliveStep)
+```
+
+With the default [configuration](#configuration), each worker checks every 2
+minutes whether it is running a job. While it is, its ECS task is protected
+for the next 10 minutes, renewed on every check. Once it is idle, protection
+is removed and ECS can stop the task as normal.
+
+Outside ECS, such as in local development, the bootstep logs once that it is
+disabled and does nothing else. It tells the two apart by whether ECS has set
+`ECS_AGENT_URI`.
+
+## Configuration
+
+Settings go in your Celery config, alongside the rest:
+
+```python
+app.conf.keepalive_check_interval = 120  # seconds
+app.conf.keepalive_protection_minutes = 10
+```
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `keepalive_check_interval` | `120` | Seconds between checks of whether the worker is busy. |
+| `keepalive_protection_minutes` | `10` | How long each protection lasts. Must be longer than the check interval. |
+
+Deployments will add settings for the worker's version (read from
+`GIT_COMMIT` by default) and for where the deployed version is published.
+
+## Recommended Celery settings
+
+These aren't required, but they make the most of celery-keepalive:
+
+```python
+app.conf.task_acks_late = True
+app.conf.worker_prefetch_multiplier = 1
+```
+
+- **`task_acks_late`:** a job is acknowledged when it finishes, not when it
+  starts. If a worker is killed anyway, for example a hung worker whose
+  protection ran out, the job goes back on the queue instead of being lost.
+  The trade-off is that a job can run twice, so your tasks need to be safe to
+  repeat.
+- **`worker_prefetch_multiplier = 1`:** a busy worker doesn't hold on to jobs
+  it hasn't started, so other workers can run them, and a worker that is
+  draining for a deployment has less to finish.
+
+## Contributing
+
+Issues and pull requests are welcome. To set up and run the checks:
+
+```sh
+just setup
+just check
+```
+
+## License
+
+[MIT](LICENSE)
