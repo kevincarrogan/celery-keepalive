@@ -17,6 +17,9 @@ from tests.conftest import FakeWorker
 # The worker's version, as a deployment would set it.
 VERSION = "v1"
 
+# A version set in the Celery config, not GIT_COMMIT.
+CONFIGURED_VERSION = "release-42"
+
 # A version other than VERSION, as a newer deployment's workers would have.
 OTHER_VERSION = "v2"
 
@@ -52,7 +55,8 @@ class FakeConsumer:
     """Stands in for the worker's consumer: runs scheduled calls straight
     away, and records which queues it stops consuming from."""
 
-    def __init__(self, queue_names: list[str]) -> None:
+    def __init__(self, app: Celery, queue_names: list[str]) -> None:
+        self.app = app
         self.task_consumer = FakeTaskConsumer([Queue(name) for name in queue_names])
         self._cancelled_queues: list[str] = []
 
@@ -82,8 +86,9 @@ class FakeControlState:
 
 
 @pytest.fixture
-def consumer() -> FakeConsumer:
-    return FakeConsumer(QUEUE_NAMES)
+def consumer(worker: FakeWorker) -> FakeConsumer:
+    """The worker's consumer, sharing its app and so its config."""
+    return FakeConsumer(worker.app, QUEUE_NAMES)
 
 
 @pytest.fixture
@@ -135,3 +140,31 @@ def test_a_worker_with_no_version_keeps_taking_jobs_whatever_it_hears(
     handle_command(FakeControlState(consumer), version=OTHER_VERSION)
 
     assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_a_starting_worker_announces_its_configured_version(
+    worker: FakeWorker,
+    remote_control: FakeRemoteControl,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    worker.app.conf.keepalive_version = CONFIGURED_VERSION
+
+    KeepaliveStep(worker)
+
+    assert remote_control.broadcasts == [
+        (VERSION_ANNOUNCED, {"version": CONFIGURED_VERSION}),
+    ]
+
+
+def test_a_worker_with_a_configured_version_drains_on_hearing_another(
+    worker: FakeWorker,
+    consumer: FakeConsumer,
+) -> None:
+    worker.app.conf.keepalive_version = CONFIGURED_VERSION
+    # Celery runs a remote control command by looking it up by name.
+    handle_command = Panel.data[VERSION_ANNOUNCED]
+
+    handle_command(FakeControlState(consumer), version=OTHER_VERSION)
+
+    assert consumer.cancelled_queues == QUEUE_NAMES

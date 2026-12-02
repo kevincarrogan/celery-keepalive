@@ -22,6 +22,15 @@ DEFAULT_CHECK_INTERVAL_SECONDS = 30
 VERSION_ANNOUNCED = "keepalive_version_announced"
 
 
+def worker_version(app: Celery) -> str | None:
+    """The worker's version: keepalive_version, else GIT_COMMIT, else none."""
+    version: str | None = app.conf.get(
+        "keepalive_version",
+        os.environ.get("GIT_COMMIT"),
+    )
+    return version
+
+
 class Worker(Protocol):
     """The worker Celery builds the step with; the step reads its app config."""
 
@@ -50,7 +59,7 @@ class KeepaliveStep(bootsteps.Step):
         self._jobs_finished: dict[str, threading.Event] = {}
         task_prerun.connect(self._start_protecting)
         task_postrun.connect(self._stop_protecting)
-        version = os.environ.get("GIT_COMMIT")
+        version = worker_version(worker.app)
         if version is not None:
             worker.app.control.broadcast(
                 VERSION_ANNOUNCED,
@@ -93,6 +102,9 @@ class Consumer(Protocol):
     """The worker's consumer, which takes jobs from the broker."""
 
     @property
+    def app(self) -> Celery: ...
+
+    @property
     def task_consumer(self) -> kombu.Consumer: ...
 
     def call_soon(self, callback: Callable[..., object], *args: object) -> object: ...
@@ -114,7 +126,7 @@ def drain_on_another_version(
     **kwargs: object,
 ) -> dict[str, str]:
     """Stops this worker taking new jobs once another version has started."""
-    own_version = os.environ.get("GIT_COMMIT")
+    own_version = worker_version(state.consumer.app)
     if own_version is None:
         return {"ok": "no version, so not draining"}
     if version == own_version:
