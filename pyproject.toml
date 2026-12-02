@@ -24,7 +24,7 @@ testpaths = ["tests"]
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "TID", "PLC0415"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "TID", "PLC0415", "COM812"]
 # The formatter owns line length; this only fires on long docstrings and strings.
 ignore = ["E501"]
 

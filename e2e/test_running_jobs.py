@@ -21,7 +21,9 @@ def run_job(stack: DockerCompose, worker: str, name: str) -> None:
 
 @pytest.mark.parametrize("worker", ["local-worker", "ecs-worker"])
 def test_a_worker_runs_a_job_to_completion(
-    stack: DockerCompose, tmp_path: Path, worker: str
+    stack: DockerCompose,
+    tmp_path: Path,
+    worker: str,
 ) -> None:
     run_job(stack, worker, "finished")
 
