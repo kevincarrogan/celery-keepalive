@@ -9,6 +9,7 @@ from typing import Protocol
 import kombu
 from celery import Celery
 from celery import bootsteps
+from celery.exceptions import ImproperlyConfigured
 from celery.signals import task_postrun
 from celery.signals import task_prerun
 from celery.worker.control import control_command
@@ -16,6 +17,10 @@ from celery.worker.control import control_command
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROTECTION_MINUTES = 2
+
+# The protection periods ECS accepts, in whole minutes: up to 48 hours.
+MIN_PROTECTION_MINUTES = 1
+MAX_PROTECTION_MINUTES = 2880
 DEFAULT_CHECK_INTERVAL_SECONDS = 30
 
 # How long a call to the agent may take before the step gives up on it, so an
@@ -35,6 +40,37 @@ def worker_version(app: Celery) -> str | None:
     return version
 
 
+def protection_minutes(app: Celery) -> int:
+    """keepalive_protection_minutes, within the limits ECS accepts."""
+    minutes = app.conf.get("keepalive_protection_minutes", DEFAULT_PROTECTION_MINUTES)
+    if (
+        not isinstance(minutes, int)
+        or isinstance(minutes, bool)
+        or not MIN_PROTECTION_MINUTES <= minutes <= MAX_PROTECTION_MINUTES
+    ):
+        raise ImproperlyConfigured(
+            "keepalive_protection_minutes must be a whole number from "
+            f"{MIN_PROTECTION_MINUTES} to {MAX_PROTECTION_MINUTES}, not {minutes!r}",
+        )
+    return minutes
+
+
+def check_interval_seconds(app: Celery, protection_minutes: int) -> float:
+    """keepalive_check_interval, short enough to renew protection before it
+    runs out."""
+    seconds: float = app.conf.get(
+        "keepalive_check_interval",
+        DEFAULT_CHECK_INTERVAL_SECONDS,
+    )
+    protection_seconds = protection_minutes * 60
+    if not 0 < seconds < protection_seconds:
+        raise ImproperlyConfigured(
+            "keepalive_check_interval must be more than 0 seconds and less than "
+            f"the protection period ({protection_seconds} seconds), not {seconds!r}",
+        )
+    return seconds
+
+
 class Worker(Protocol):
     """The worker Celery builds the step with; the step reads its app config."""
 
@@ -46,19 +82,16 @@ class KeepaliveStep(bootsteps.StartStopStep):
     """Keeps ECS from stopping the worker's task while it is running a job."""
 
     def __init__(self, worker: Worker, **kwargs: object) -> None:
+        self._protection_minutes = protection_minutes(worker.app)
+        self._check_interval_seconds = check_interval_seconds(
+            worker.app,
+            self._protection_minutes,
+        )
         agent_uri = os.environ.get("ECS_AGENT_URI")
         if agent_uri is None:
             logger.info("celery-keepalive disabled: ECS_AGENT_URI is not set")
             return
         self._protection_url = f"{agent_uri}/task-protection/v1/state"
-        self._protection_minutes: int = worker.app.conf.get(
-            "keepalive_protection_minutes",
-            DEFAULT_PROTECTION_MINUTES,
-        )
-        self._check_interval_seconds: float = worker.app.conf.get(
-            "keepalive_check_interval",
-            DEFAULT_CHECK_INTERVAL_SECONDS,
-        )
         # Each running job's "finished" flag, by the task id Celery gives it.
         self._jobs_finished: dict[str, threading.Event] = {}
         task_prerun.connect(self._start_protecting)
