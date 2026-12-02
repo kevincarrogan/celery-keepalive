@@ -4,33 +4,10 @@ Runs real Celery workers in Docker Compose: one without ECS_AGENT_URI set,
 one with it.
 """
 
-import time
-from collections.abc import Callable, Iterator
-from pathlib import Path
-
-import pytest
+from conftest import wait_for, worker_logs
 from testcontainers.compose import DockerCompose
 
 DISABLED_MESSAGE = "celery-keepalive disabled: ECS_AGENT_URI is not set"
-
-
-@pytest.fixture
-def stack() -> Iterator[DockerCompose]:
-    with DockerCompose(Path(__file__).parent, build=True) as compose:
-        yield compose
-        print(compose.get_logs()[0])
-
-
-def worker_logs(stack: DockerCompose, worker: str) -> str:
-    return stack.get_logs(worker)[0]
-
-
-def wait_for(condition: Callable[[], bool], timeout_seconds: float = 60) -> None:
-    deadline = time.monotonic() + timeout_seconds
-    while not condition():
-        if time.monotonic() > deadline:
-            raise TimeoutError("condition not met in time")
-        time.sleep(0.5)
 
 
 def test_outside_ecs_a_worker_logs_once_that_it_is_disabled(

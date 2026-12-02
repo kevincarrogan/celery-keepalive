@@ -5,6 +5,8 @@ x-worker: &worker
     context: ..
     dockerfile: e2e/Dockerfile
   command: celery --app app worker --loglevel info
+  volumes:
+    - ${JOB_OUTPUT_DIR}:/output
   depends_on:
     - redis
 
@@ -12,14 +14,18 @@ services:
   redis:
     image: redis:8-alpine
 
+  # Each worker has its own Redis database, so a job sent from a worker's
+  # container is run by that worker.
   local-worker:
     <<: *worker
     environment:
       BROKER_URL: redis://redis:6379/0
+      JOB_OUTPUT_DIR: /output
 
   ecs-worker:
     <<: *worker
     environment:
-      BROKER_URL: redis://redis:6379/0
+      BROKER_URL: redis://redis:6379/1
+      JOB_OUTPUT_DIR: /output
       # Nothing answers here yet; the variable being set is what matters.
       ECS_AGENT_URI: http://ecs-agent
