@@ -1,8 +1,10 @@
 import logging
+import time
 from dataclasses import dataclass
 
 import pytest
 from celery import Celery
+from celery.signals import task_postrun
 from celery.signals import task_prerun
 from pytest_httpserver import HTTPServer
 
@@ -19,6 +21,15 @@ PROTECTION_PATH = "/task-protection/v1/state"
 
 # Any period other than the default, so the test shows the setting is used.
 CONFIGURED_PROTECTION_MINUTES = DEFAULT_PROTECTION_MINUTES + 3
+
+# Short, so a job sees several checks in a fraction of a second.
+CHECK_INTERVAL_SECONDS = 0.05
+
+# The protection when the job starts, then two renewals.
+PROTECTIONS_WITH_RENEWALS = 3
+
+# How long the test lets the job run while it waits for the renewals.
+RENEWAL_TIMEOUT_SECONDS = 5
 
 
 @dataclass(frozen=True)
@@ -78,6 +89,7 @@ def test_in_ecs_a_starting_job_protects_the_task_for_the_default_period(
     step = KeepaliveStep(worker)  # noqa: F841
 
     task_prerun.send(sender=None)
+    task_postrun.send(sender=None)
 
     requests = [(request.path, request.json) for request, _ in httpserver.log]
     assert requests == [
@@ -100,6 +112,7 @@ def test_in_ecs_a_starting_job_protects_the_task_for_the_configured_period(
     step = KeepaliveStep(worker)  # noqa: F841
 
     task_prerun.send(sender=None)
+    task_postrun.send(sender=None)
 
     requests = [(request.path, request.json) for request, _ in httpserver.log]
     assert requests == [
@@ -111,3 +124,32 @@ def test_in_ecs_a_starting_job_protects_the_task_for_the_configured_period(
             },
         ),
     ]
+
+
+def test_in_ecs_a_running_job_renews_its_tasks_protection(
+    worker: FakeWorker,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    # Kept alive, as the worker keeps its steps.
+    step = KeepaliveStep(worker)  # noqa: F841
+
+    task_prerun.send(sender=None)
+    deadline = time.monotonic() + RENEWAL_TIMEOUT_SECONDS
+    while len(httpserver.log) < PROTECTIONS_WITH_RENEWALS:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(CHECK_INTERVAL_SECONDS)
+    task_postrun.send(sender=None)
+
+    requests = [(request.path, request.json) for request, _ in httpserver.log]
+    protection = (
+        PROTECTION_PATH,
+        {"ProtectionEnabled": True, "ExpiresInMinutes": DEFAULT_PROTECTION_MINUTES},
+    )
+    assert (
+        requests[:PROTECTIONS_WITH_RENEWALS] == [protection] * PROTECTIONS_WITH_RENEWALS
+    )

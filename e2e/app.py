@@ -10,6 +10,8 @@ from celery_keepalive import KeepaliveStep
 
 app = Celery("e2e", broker=os.environ["BROKER_URL"])
 app.steps["worker"].add(KeepaliveStep)
+# Much shorter than the default, so renewals show up quickly in the tests.
+app.conf.keepalive_check_interval = 1
 
 
 @app.task

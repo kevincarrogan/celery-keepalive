@@ -1,16 +1,19 @@
 import json
 import logging
 import os
+import threading
 import urllib.request
 from typing import Protocol
 
 from celery import Celery
 from celery import bootsteps
+from celery.signals import task_postrun
 from celery.signals import task_prerun
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROTECTION_MINUTES = 2
+DEFAULT_CHECK_INTERVAL_SECONDS = 30
 
 
 class Worker(Protocol):
@@ -33,9 +36,31 @@ class KeepaliveStep(bootsteps.Step):
             "keepalive_protection_minutes",
             DEFAULT_PROTECTION_MINUTES,
         )
-        task_prerun.connect(self._protect)
+        self._check_interval_seconds: float = worker.app.conf.get(
+            "keepalive_check_interval",
+            DEFAULT_CHECK_INTERVAL_SECONDS,
+        )
+        self._job_finished = threading.Event()
+        task_prerun.connect(self._start_protecting)
+        task_postrun.connect(self._stop_protecting)
 
-    def _protect(self, **kwargs: object) -> None:
+    def _start_protecting(self, **kwargs: object) -> None:
+        self._protect()
+        self._job_finished = threading.Event()
+        threading.Thread(
+            target=self._renew_until,
+            args=(self._job_finished,),
+            daemon=True,
+        ).start()
+
+    def _renew_until(self, job_finished: threading.Event) -> None:
+        while not job_finished.wait(self._check_interval_seconds):
+            self._protect()
+
+    def _stop_protecting(self, **kwargs: object) -> None:
+        self._job_finished.set()
+
+    def _protect(self) -> None:
         body = {
             "ProtectionEnabled": True,
             "ExpiresInMinutes": self._protection_minutes,
