@@ -1,3 +1,4 @@
+import json
 import time
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -26,3 +27,10 @@ def wait_for(condition: Callable[[], bool], timeout_seconds: float = 60) -> None
         if time.monotonic() > deadline:
             raise TimeoutError("condition not met in time")
         time.sleep(0.5)
+
+
+def run_job(stack: DockerCompose, worker: str, name: str) -> None:
+    stack.exec_in_container(
+        ["celery", "--app", "app", "call", "app.job", "--args", json.dumps([name])],
+        service_name=worker,
+    )
