@@ -1,5 +1,6 @@
 """When the agent fails, jobs run regardless and the step keeps trying."""
 
+import logging
 import threading
 import time
 
@@ -29,6 +30,33 @@ AGENT_ANSWERS = [200, 500, 200]
 
 # The job's first protection fails, then the next is answered.
 AGENT_FAILS_FIRST = [500, 200]
+
+# The agent's two ways of reporting a problem in a reply, and the warning the
+# step logs for each.
+TASK_ARN = "arn:aws:ecs:eu-west-2:123456789012:task/cluster/abc123"
+AGENT_FAILURE = {
+    "failure": {
+        "Arn": TASK_ARN,
+        "Reason": "TASK_NOT_VALID",
+        "Detail": "The task is not part of a service.",
+    },
+}
+AGENT_FAILURE_WARNING = (
+    "celery-keepalive could not protect the task: "
+    "TASK_NOT_VALID: The task is not part of a service."
+)
+AGENT_ERROR = {
+    "error": {
+        "Arn": TASK_ARN,
+        "Code": "AccessDeniedException",
+        "Message": "User is not authorized to perform ecs:UpdateTaskProtection.",
+    },
+}
+AGENT_ERROR_WARNING = (
+    "celery-keepalive could not protect the task: "
+    "AccessDeniedException: "
+    "User is not authorized to perform ecs:UpdateTaskProtection."
+)
 
 # How long a silent agent keeps a request waiting: far longer than the step
 # should wait for it.
@@ -113,3 +141,32 @@ def test_in_ecs_an_agent_that_never_answers_does_not_hold_up_a_job(
     task_postrun.send(sender=None, task_id=JOB_ID)
 
     assert seconds_to_start < AGENT_SILENCE_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("reply", "warning"),
+    [
+        (AGENT_FAILURE, AGENT_FAILURE_WARNING),
+        (AGENT_ERROR, AGENT_ERROR_WARNING),
+    ],
+)
+def test_in_ecs_a_reply_reporting_a_problem_is_logged_as_a_warning(
+    build_step: BuildStep,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    reply: dict[str, dict[str, str]],
+    warning: str,
+) -> None:
+    httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json(reply)
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    build_step()
+
+    task_prerun.send(sender=None, task_id=JOB_ID)
+    task_postrun.send(sender=None, task_id=JOB_ID)
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ] == [warning]

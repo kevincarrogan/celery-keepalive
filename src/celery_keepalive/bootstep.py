@@ -97,7 +97,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
         regardless and the next check tries again."""
         try:
             self._send_protection()
-        except OSError as error:
+        except (OSError, AgentReportedProblem) as error:
             logger.warning("celery-keepalive could not protect the task: %s", error)
 
     def _send_protection(self) -> None:
@@ -111,8 +111,22 @@ class KeepaliveStep(bootsteps.StartStopStep):
             headers={"Content-Type": "application/json"},
             method="PUT",
         )
-        with urllib.request.urlopen(request, timeout=AGENT_TIMEOUT_SECONDS):
-            pass
+        with urllib.request.urlopen(request, timeout=AGENT_TIMEOUT_SECONDS) as reply:
+            raise_for_reported_problem(json.load(reply))
+
+
+class AgentReportedProblem(Exception):
+    """The agent answered, but reported that it could not protect the task."""
+
+
+def raise_for_reported_problem(reply: dict[str, dict[str, str]]) -> None:
+    """The agent reports a problem as a "failure" or an "error" in its reply."""
+    if "failure" in reply:
+        failure = reply["failure"]
+        raise AgentReportedProblem(f"{failure['Reason']}: {failure['Detail']}")
+    if "error" in reply:
+        error = reply["error"]
+        raise AgentReportedProblem(f"{error['Code']}: {error['Message']}")
 
 
 class Consumer(Protocol):
