@@ -168,3 +168,15 @@ def test_a_worker_with_a_configured_version_drains_on_hearing_another(
     handle_command(FakeControlState(consumer), version=OTHER_VERSION)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
+
+
+def test_in_ecs_a_starting_worker_with_no_version_announces_nothing(
+    worker: FakeWorker,
+    remote_control: FakeRemoteControl,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+
+    KeepaliveStep(worker)
+
+    assert remote_control.broadcasts == []
