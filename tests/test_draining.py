@@ -124,3 +124,14 @@ def test_a_worker_that_hears_another_version_stops_taking_jobs(
     handle_command(FakeControlState(consumer), version=OTHER_VERSION)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
+
+
+def test_a_worker_with_no_version_keeps_taking_jobs_whatever_it_hears(
+    consumer: FakeConsumer,
+) -> None:
+    # Celery runs a remote control command by looking it up by name.
+    handle_command = Panel.data[VERSION_ANNOUNCED]
+
+    handle_command(FakeControlState(consumer), version=OTHER_VERSION)
+
+    assert consumer.cancelled_queues == []

@@ -114,7 +114,10 @@ def drain_on_another_version(
     **kwargs: object,
 ) -> dict[str, str]:
     """Stops this worker taking new jobs once another version has started."""
-    if version == os.environ.get("GIT_COMMIT"):
+    own_version = os.environ.get("GIT_COMMIT")
+    if own_version is None:
+        return {"ok": "no version, so not draining"}
+    if version == own_version:
         return {"ok": "same version"}
     consumer = state.consumer
     for queue in consumer.task_consumer.queues:
