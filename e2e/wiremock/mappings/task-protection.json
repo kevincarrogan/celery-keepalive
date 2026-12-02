@@ -1,0 +1,14 @@
+{
+  "mappings": [
+    {
+      "scenarioName": "task-protection",
+      "newScenarioState": "protected",
+      "request": {
+        "method": "PUT",
+        "url": "/task-protection/v1/state",
+        "bodyPatterns": [{ "matchesJsonPath": "$[?(@.ProtectionEnabled == true)]" }]
+      },
+      "response": { "status": 200, "jsonBody": { "protection": { "ProtectionEnabled": true } } }
+    }
+  ]
+}

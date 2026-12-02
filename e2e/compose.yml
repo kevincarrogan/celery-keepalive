@@ -14,6 +14,14 @@ services:
   redis:
     image: redis:8-alpine
 
+  # Plays the ECS agent, and remembers whether the task is protected.
+  wiremock:
+    image: wiremock/wiremock:3.13.1
+    ports:
+      - "127.0.0.1::8080"
+    volumes:
+      - ./wiremock/mappings:/home/wiremock/mappings:ro
+
   # Each worker has its own Redis database, so a job sent from a worker's
   # container is run by that worker.
   local-worker:
@@ -27,5 +35,7 @@ services:
     environment:
       BROKER_URL: redis://redis:6379/1
       JOB_OUTPUT_DIR: /output
-      # Nothing answers here yet; the variable being set is what matters.
-      ECS_AGENT_URI: http://ecs-agent
+      ECS_AGENT_URI: http://wiremock:8080
+    depends_on:
+      - redis
+      - wiremock
