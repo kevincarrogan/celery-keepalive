@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 DEFAULT_PROTECTION_MINUTES = 2
 DEFAULT_CHECK_INTERVAL_SECONDS = 30
 
+# How long a call to the agent may take before the step gives up on it, so an
+# agent that never answers can't hold up a job.
+AGENT_TIMEOUT_SECONDS = 2
+
 # The remote control command a worker broadcasts to announce its version.
 VERSION_ANNOUNCED = "keepalive_version_announced"
 
@@ -84,6 +88,14 @@ class KeepaliveStep(bootsteps.Step):
         self._jobs_finished.pop(task_id).set()
 
     def _protect(self) -> None:
+        """Asks the agent to protect the task. If it fails, the job runs
+        regardless and the next check tries again."""
+        try:
+            self._send_protection()
+        except OSError as error:
+            logger.warning("celery-keepalive could not protect the task: %s", error)
+
+    def _send_protection(self) -> None:
         body = {
             "ProtectionEnabled": True,
             "ExpiresInMinutes": self._protection_minutes,
@@ -94,7 +106,7 @@ class KeepaliveStep(bootsteps.Step):
             headers={"Content-Type": "application/json"},
             method="PUT",
         )
-        with urllib.request.urlopen(request):
+        with urllib.request.urlopen(request, timeout=AGENT_TIMEOUT_SECONDS):
             pass
 
 

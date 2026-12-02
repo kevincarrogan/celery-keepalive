@@ -9,13 +9,9 @@ from pytest_httpserver import HTTPServer
 
 from celery_keepalive import DEFAULT_PROTECTION_MINUTES
 from celery_keepalive import KeepaliveStep
+from tests.conftest import ECS_AGENT_URI
+from tests.conftest import PROTECTION_PATH
 from tests.conftest import FakeWorker
-
-AGENT_HOST = "127.0.0.1"
-AGENT_PORT = 8001
-ECS_AGENT_URI = f"http://{AGENT_HOST}:{AGENT_PORT}"
-
-PROTECTION_PATH = "/task-protection/v1/state"
 
 # The ids Celery gives jobs, sent with each job's signals.
 JOB_ID = "job"
@@ -39,12 +35,6 @@ SHORT_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 3
 
 # How long the test watches for renewals after the job has finished.
 AFTER_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 5
-
-
-@pytest.fixture(scope="session")
-def httpserver_listen_address() -> tuple[str, int]:
-    """The fake agent listens at ECS_AGENT_URI."""
-    return (AGENT_HOST, AGENT_PORT)
 
 
 def test_in_ecs_a_starting_job_protects_the_task_for_the_default_period(
