@@ -1,6 +1,7 @@
 """The Celery app the end-to-end tests run, set up as the README says."""
 
 import os
+import time
 from pathlib import Path
 
 from celery import Celery
@@ -12,5 +13,7 @@ app.steps["worker"].add(KeepaliveStep)
 
 
 @app.task
-def job(name: str) -> None:
+def timed_job(name: str, seconds: float) -> None:
+    """Runs for the given seconds, then writes a file to show it finished."""
+    time.sleep(seconds)
     (Path(os.environ["JOB_OUTPUT_DIR"]) / name).touch()

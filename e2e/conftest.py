@@ -1,27 +1,59 @@
 import json
 import time
-from collections.abc import Callable
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Protocol
 
 import pytest
 from testcontainers.compose import DockerCompose
 
 
 @pytest.fixture
-def stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DockerCompose]:
-    """The Compose stack, with jobs writing their output to tmp_path."""
-    monkeypatch.setenv("JOB_OUTPUT_DIR", str(tmp_path))
-    with DockerCompose(Path(__file__).parent, build=True) as compose:
+def job_output_dir(tmp_path: Path) -> Path:
+    """The folder the workers' jobs write to, shared with the host."""
+    directory = tmp_path / "job-output"
+    directory.mkdir()
+    return directory
+
+
+@pytest.fixture
+def compose_env_file(tmp_path: Path, job_output_dir: Path) -> Path:
+    """The variables compose.yml fills in."""
+    env_file = tmp_path / "compose.env"
+    env_file.write_text(f"JOB_OUTPUT_DIR={job_output_dir}\n")
+    return env_file
+
+
+@pytest.fixture
+def stack(compose_env_file: Path) -> Iterator[DockerCompose]:
+    with DockerCompose(
+        Path(__file__).parent,
+        build=True,
+        env_file=str(compose_env_file),
+    ) as compose:
         yield compose
         print(compose.get_logs()[0])
 
 
-def worker_logs(stack: DockerCompose, worker: str) -> str:
-    return stack.get_logs(worker)[0]
+class WorkerLogs(Protocol):
+    def __call__(self) -> str: ...
 
 
-def wait_for(condition: Callable[[], bool], timeout_seconds: float = 60) -> None:
+@pytest.fixture
+def worker_logs(stack: DockerCompose, worker: str) -> WorkerLogs:
+    """Reads the worker's logs so far."""
+
+    def read() -> str:
+        return stack.get_logs(worker)[0]
+
+    return read
+
+
+class Condition(Protocol):
+    def __call__(self) -> bool: ...
+
+
+def wait_for(condition: Condition, timeout_seconds: float = 60) -> None:
     deadline = time.monotonic() + timeout_seconds
     while not condition():
         if time.monotonic() > deadline:
@@ -29,8 +61,36 @@ def wait_for(condition: Callable[[], bool], timeout_seconds: float = 60) -> None
         time.sleep(0.5)
 
 
-def run_job(stack: DockerCompose, worker: str, name: str) -> None:
-    stack.exec_in_container(
-        ["celery", "--app", "app", "call", "app.job", "--args", json.dumps([name])],
-        service_name=worker,
-    )
+@pytest.fixture
+def finished_file(job_output_dir: Path) -> Path:
+    """The file the job writes as its last step, to show it finished."""
+    return job_output_dir / "finished"
+
+
+class RunTimedJob(Protocol):
+    def __call__(self, seconds: float = 0) -> None: ...
+
+
+@pytest.fixture
+def run_timed_job(
+    stack: DockerCompose,
+    worker: str,
+    finished_file: Path,
+) -> RunTimedJob:
+    """Sends the worker a timed job that runs for the given seconds."""
+
+    def run(seconds: float = 0) -> None:
+        stack.exec_in_container(
+            [
+                "celery",
+                "--app",
+                "app",
+                "call",
+                "app.timed_job",
+                "--args",
+                json.dumps([finished_file.name, seconds]),
+            ],
+            service_name=worker,
+        )
+
+    return run

@@ -7,17 +7,15 @@ writes a file as its last step, so the file shows it ran to completion.
 from pathlib import Path
 
 import pytest
-from conftest import run_job
+from conftest import RunTimedJob
 from conftest import wait_for
-from testcontainers.compose import DockerCompose
 
 
 @pytest.mark.parametrize("worker", ["local-worker", "ecs-worker"])
 def test_a_worker_runs_a_job_to_completion(
-    stack: DockerCompose,
-    tmp_path: Path,
-    worker: str,
+    run_timed_job: RunTimedJob,
+    finished_file: Path,
 ) -> None:
-    run_job(stack, worker, "finished")
+    run_timed_job()
 
-    wait_for(lambda: (tmp_path / "finished").exists())
+    wait_for(finished_file.exists)
