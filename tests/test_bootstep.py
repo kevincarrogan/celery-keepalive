@@ -19,6 +19,11 @@ ECS_AGENT_URI = f"http://{AGENT_HOST}:{AGENT_PORT}"
 
 PROTECTION_PATH = "/task-protection/v1/state"
 
+# The ids Celery gives jobs, sent with each job's signals.
+JOB_ID = "job"
+FIRST_JOB_ID = "first-job"
+SECOND_JOB_ID = "second-job"
+
 # Any period other than the default, so the test shows the setting is used.
 CONFIGURED_PROTECTION_MINUTES = DEFAULT_PROTECTION_MINUTES + 3
 
@@ -94,8 +99,8 @@ def test_in_ecs_a_starting_job_protects_the_task_for_the_default_period(
     # Kept alive, as the worker keeps its steps.
     step = KeepaliveStep(worker)  # noqa: F841
 
-    task_prerun.send(sender=None)
-    task_postrun.send(sender=None)
+    task_prerun.send(sender=None, task_id=JOB_ID)
+    task_postrun.send(sender=None, task_id=JOB_ID)
 
     requests = [(request.path, request.json) for request, _ in httpserver.log]
     assert requests == [
@@ -117,8 +122,8 @@ def test_in_ecs_a_starting_job_protects_the_task_for_the_configured_period(
     # Kept alive, as the worker keeps its steps.
     step = KeepaliveStep(worker)  # noqa: F841
 
-    task_prerun.send(sender=None)
-    task_postrun.send(sender=None)
+    task_prerun.send(sender=None, task_id=JOB_ID)
+    task_postrun.send(sender=None, task_id=JOB_ID)
 
     requests = [(request.path, request.json) for request, _ in httpserver.log]
     assert requests == [
@@ -143,13 +148,13 @@ def test_in_ecs_a_running_job_renews_its_tasks_protection(
     # Kept alive, as the worker keeps its steps.
     step = KeepaliveStep(worker)  # noqa: F841
 
-    task_prerun.send(sender=None)
+    task_prerun.send(sender=None, task_id=JOB_ID)
     deadline = time.monotonic() + RENEWAL_TIMEOUT_SECONDS
     while len(httpserver.log) < PROTECTIONS_WITH_RENEWALS:
         if time.monotonic() > deadline:
             break
         time.sleep(CHECK_INTERVAL_SECONDS)
-    task_postrun.send(sender=None)
+    task_postrun.send(sender=None, task_id=JOB_ID)
 
     requests = [(request.path, request.json) for request, _ in httpserver.log]
     protection = (
@@ -171,11 +176,33 @@ def test_in_ecs_a_finished_job_stops_renewing_its_tasks_protection(
     worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
     # Kept alive, as the worker keeps its steps.
     step = KeepaliveStep(worker)  # noqa: F841
-    task_prerun.send(sender=None)
+    task_prerun.send(sender=None, task_id=JOB_ID)
     time.sleep(SHORT_JOB_SECONDS)
 
-    task_postrun.send(sender=None)
+    task_postrun.send(sender=None, task_id=JOB_ID)
     requests_once_finished = len(httpserver.log)
     time.sleep(AFTER_JOB_SECONDS)
 
     assert len(httpserver.log) == requests_once_finished
+
+
+def test_in_ecs_overlapping_jobs_stop_renewing_once_both_finish(
+    worker: FakeWorker,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    # Kept alive, as the worker keeps its steps.
+    step = KeepaliveStep(worker)  # noqa: F841
+    task_prerun.send(sender=None, task_id=FIRST_JOB_ID)
+    task_prerun.send(sender=None, task_id=SECOND_JOB_ID)
+    time.sleep(SHORT_JOB_SECONDS)
+
+    task_postrun.send(sender=None, task_id=FIRST_JOB_ID)
+    task_postrun.send(sender=None, task_id=SECOND_JOB_ID)
+    requests_once_both_finished = len(httpserver.log)
+    time.sleep(AFTER_JOB_SECONDS)
+
+    assert len(httpserver.log) == requests_once_both_finished

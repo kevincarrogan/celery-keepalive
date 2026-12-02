@@ -4,8 +4,6 @@ Runs real Celery workers in Docker Compose: one without ECS_AGENT_URI set,
 one with it.
 """
 
-from pathlib import Path
-
 import pytest
 from conftest import RunTimedJob
 from conftest import WorkerLogs
@@ -36,9 +34,8 @@ def test_in_ecs_a_worker_does_not_log_that_it_is_disabled(
 def test_outside_ecs_a_worker_still_logs_it_once_after_running_a_job(
     worker_logs: WorkerLogs,
     run_timed_job: RunTimedJob,
-    finished_file: Path,
 ) -> None:
-    run_timed_job()
+    finished_file = run_timed_job()
     wait_for(finished_file.exists)
 
     assert worker_logs().count(DISABLED_MESSAGE) == 1

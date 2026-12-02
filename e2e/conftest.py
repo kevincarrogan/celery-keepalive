@@ -1,5 +1,6 @@
 import json
 import time
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol
@@ -61,12 +62,6 @@ def wait_for(condition: Condition, timeout_seconds: float = 60) -> None:
         time.sleep(0.5)
 
 
-@pytest.fixture
-def finished_file(job_output_dir: Path) -> Path:
-    """The file the job writes as its last step, to show it finished."""
-    return job_output_dir / "finished"
-
-
 class SendJob(Protocol):
     def __call__(self, task: str, *args: object) -> None: ...
 
@@ -93,15 +88,20 @@ def send_job(stack: DockerCompose, worker: str) -> SendJob:
 
 
 class RunTimedJob(Protocol):
-    def __call__(self, seconds: float = 0) -> None: ...
+    def __call__(self, seconds: float = 0) -> Path: ...
 
 
 @pytest.fixture
-def run_timed_job(send_job: SendJob, finished_file: Path) -> RunTimedJob:
-    """Sends the worker a timed job that runs for the given seconds."""
+def run_timed_job(send_job: SendJob, job_output_dir: Path) -> RunTimedJob:
+    """Sends the worker a timed job that runs for the given seconds.
 
-    def run(seconds: float = 0) -> None:
+    Returns the file the job writes as its last step, to show it finished.
+    """
+
+    def run(seconds: float = 0) -> Path:
+        finished_file = job_output_dir / f"finished-{uuid.uuid4().hex}"
         send_job("timed_job", finished_file.name, seconds)
+        return finished_file
 
     return run
 

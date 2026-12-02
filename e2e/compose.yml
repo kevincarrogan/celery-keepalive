@@ -39,3 +39,15 @@ services:
     depends_on:
       - redis
       - wiremock
+
+  # Runs two jobs at once in one process, using Celery's threads pool.
+  ecs-threads-worker:
+    <<: *worker
+    command: celery --app app worker --loglevel info --pool threads --concurrency 2
+    environment:
+      BROKER_URL: redis://redis:6379/2
+      JOB_OUTPUT_DIR: /output
+      ECS_AGENT_URI: http://wiremock:8080
+    depends_on:
+      - redis
+      - wiremock

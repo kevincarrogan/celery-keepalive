@@ -40,16 +40,18 @@ class KeepaliveStep(bootsteps.Step):
             "keepalive_check_interval",
             DEFAULT_CHECK_INTERVAL_SECONDS,
         )
-        self._job_finished = threading.Event()
+        # Each running job's "finished" flag, by the task id Celery gives it.
+        self._jobs_finished: dict[str, threading.Event] = {}
         task_prerun.connect(self._start_protecting)
         task_postrun.connect(self._stop_protecting)
 
-    def _start_protecting(self, **kwargs: object) -> None:
+    def _start_protecting(self, task_id: str, **kwargs: object) -> None:
         self._protect()
-        self._job_finished = threading.Event()
+        job_finished = threading.Event()
+        self._jobs_finished[task_id] = job_finished
         threading.Thread(
             target=self._renew_until,
-            args=(self._job_finished,),
+            args=(job_finished,),
             daemon=True,
         ).start()
 
@@ -57,8 +59,8 @@ class KeepaliveStep(bootsteps.Step):
         while not job_finished.wait(self._check_interval_seconds):
             self._protect()
 
-    def _stop_protecting(self, **kwargs: object) -> None:
-        self._job_finished.set()
+    def _stop_protecting(self, task_id: str, **kwargs: object) -> None:
+        self._jobs_finished.pop(task_id).set()
 
     def _protect(self) -> None:
         body = {

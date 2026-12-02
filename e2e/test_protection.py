@@ -7,7 +7,6 @@ which is what ECS goes by when it scales in.
 import json
 import time
 import urllib.request
-from pathlib import Path
 from typing import Protocol
 
 import pytest
@@ -37,6 +36,9 @@ CHECK_INTERVAL_SECONDS = 1
 
 # Long enough for the job to renew its protection a few times.
 SHORT_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 3
+
+# Outlasts SHORT_JOB_SECONDS, so two jobs overlap and the short one finishes first.
+LONG_JOB_SECONDS = SHORT_JOB_SECONDS * 2
 
 # What Celery logs when it kills a job at its time limit.
 CELERY_KILLED_THE_JOB = "Hard time limit"
@@ -124,10 +126,9 @@ def test_in_ecs_a_long_job_keeps_renewing_its_tasks_protection(
 @pytest.mark.parametrize("worker", ["ecs-worker"])
 def test_in_ecs_a_finished_job_stops_renewing_its_tasks_protection(
     run_timed_job: RunTimedJob,
-    finished_file: Path,
     protect_requests: ProtectRequests,
 ) -> None:
-    run_timed_job(seconds=SHORT_JOB_SECONDS)
+    finished_file = run_timed_job(seconds=SHORT_JOB_SECONDS)
     wait_for(finished_file.exists)
     # The job writes its finished-file just before Celery says it has finished.
     time.sleep(CHECK_INTERVAL_SECONDS)
@@ -151,3 +152,21 @@ def test_in_ecs_a_job_killed_at_its_time_limit_stops_renewing(
     time.sleep(AFTER_JOB_SECONDS)
 
     assert protect_requests() == requests_once_killed
+
+
+@pytest.mark.parametrize("worker", ["ecs-threads-worker"])
+def test_in_ecs_overlapping_jobs_stop_renewing_once_both_finish(
+    run_timed_job: RunTimedJob,
+    protect_requests: ProtectRequests,
+) -> None:
+    short_job_finished = run_timed_job(seconds=SHORT_JOB_SECONDS)
+    long_job_finished = run_timed_job(seconds=LONG_JOB_SECONDS)
+    wait_for(short_job_finished.exists)
+    wait_for(long_job_finished.exists)
+    # The job writes its finished-file just before Celery says it has finished.
+    time.sleep(CHECK_INTERVAL_SECONDS)
+    requests_once_both_finished = protect_requests()
+
+    time.sleep(AFTER_JOB_SECONDS)
+
+    assert protect_requests() == requests_once_both_finished
