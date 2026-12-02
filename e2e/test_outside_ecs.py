@@ -1,6 +1,7 @@
-"""Outside ECS, celery-keepalive says once that it is disabled.
+"""Outside ECS, and only there, celery-keepalive says once that it is disabled.
 
-Runs a real Celery worker in Docker Compose, with no ECS_AGENT_URI set.
+Runs real Celery workers in Docker Compose: one without ECS_AGENT_URI set,
+one with it.
 """
 
 import time
@@ -17,11 +18,11 @@ DISABLED_MESSAGE = "celery-keepalive disabled: ECS_AGENT_URI is not set"
 def stack() -> Iterator[DockerCompose]:
     with DockerCompose(Path(__file__).parent, build=True) as compose:
         yield compose
-        print(worker_logs(compose))
+        print(compose.get_logs()[0])
 
 
-def worker_logs(stack: DockerCompose) -> str:
-    return stack.get_logs("worker")[0]
+def worker_logs(stack: DockerCompose, worker: str) -> str:
+    return stack.get_logs(worker)[0]
 
 
 def wait_for(condition: Callable[[], bool], timeout_seconds: float = 60) -> None:
@@ -35,6 +36,14 @@ def wait_for(condition: Callable[[], bool], timeout_seconds: float = 60) -> None
 def test_outside_ecs_a_worker_logs_once_that_it_is_disabled(
     stack: DockerCompose,
 ) -> None:
-    wait_for(lambda: " ready." in worker_logs(stack))
+    wait_for(lambda: " ready." in worker_logs(stack, "local-worker"))
 
-    assert worker_logs(stack).count(DISABLED_MESSAGE) == 1
+    assert worker_logs(stack, "local-worker").count(DISABLED_MESSAGE) == 1
+
+
+def test_in_ecs_a_worker_does_not_log_that_it_is_disabled(
+    stack: DockerCompose,
+) -> None:
+    wait_for(lambda: " ready." in worker_logs(stack, "ecs-worker"))
+
+    assert DISABLED_MESSAGE not in worker_logs(stack, "ecs-worker")

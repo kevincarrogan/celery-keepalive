@@ -1,15 +1,25 @@
 name: celery_keepalive_e2e
 
+x-worker: &worker
+  build:
+    context: ..
+    dockerfile: e2e/Dockerfile
+  command: celery --app app worker --loglevel info
+  depends_on:
+    - redis
+
 services:
   redis:
     image: redis:8-alpine
 
-  worker:
-    build:
-      context: ..
-      dockerfile: e2e/Dockerfile
-    command: celery --app app worker --loglevel info
+  local-worker:
+    <<: *worker
     environment:
       BROKER_URL: redis://redis:6379/0
-    depends_on:
-      - redis
+
+  ecs-worker:
+    <<: *worker
+    environment:
+      BROKER_URL: redis://redis:6379/0
+      # Nothing answers here yet; the variable being set is what matters.
+      ECS_AGENT_URI: http://ecs-agent
