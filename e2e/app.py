@@ -1,6 +1,7 @@
 """The Celery app the end-to-end tests run, set up as the README says."""
 
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -19,3 +20,13 @@ def timed_job(name: str, seconds: float) -> None:
     """Runs for the given seconds, then writes a file to show it finished."""
     time.sleep(seconds)
     (Path(os.environ["JOB_OUTPUT_DIR"]) / name).touch()
+
+
+# Short, so a test can see Celery kill a job that hangs.
+HANGING_JOB_TIME_LIMIT_SECONDS = 3
+
+
+@app.task(time_limit=HANGING_JOB_TIME_LIMIT_SECONDS)
+def hanging_job() -> None:
+    """Never finishes on its own, so Celery kills it at its time limit."""
+    threading.Event().wait()

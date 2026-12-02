@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Protocol
 
 import pytest
+from conftest import RunHangingJob
 from conftest import RunTimedJob
+from conftest import WorkerLogs
 from conftest import wait_for
 from testcontainers.compose import DockerCompose
 
@@ -35,6 +37,9 @@ CHECK_INTERVAL_SECONDS = 1
 
 # Long enough for the job to renew its protection a few times.
 SHORT_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 3
+
+# What Celery logs when it kills a job at its time limit.
+CELERY_KILLED_THE_JOB = "Hard time limit"
 
 # How long the test watches for renewals after the job has finished.
 AFTER_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 5
@@ -131,3 +136,18 @@ def test_in_ecs_a_finished_job_stops_renewing_its_tasks_protection(
     time.sleep(AFTER_JOB_SECONDS)
 
     assert protect_requests() == requests_once_finished
+
+
+@pytest.mark.parametrize("worker", ["ecs-worker"])
+def test_in_ecs_a_job_killed_at_its_time_limit_stops_renewing(
+    run_hanging_job: RunHangingJob,
+    worker_logs: WorkerLogs,
+    protect_requests: ProtectRequests,
+) -> None:
+    run_hanging_job()
+    wait_for(lambda: CELERY_KILLED_THE_JOB in worker_logs())
+    requests_once_killed = protect_requests()
+
+    time.sleep(AFTER_JOB_SECONDS)
+
+    assert protect_requests() == requests_once_killed

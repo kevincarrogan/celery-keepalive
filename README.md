@@ -16,8 +16,9 @@ celery-keepalive uses ECS [task scale-in protection][protection] to stop that:
   stop. Shortly after the worker goes idle, ECS can stop it as normal.
 - **Deployments:** workers on the old version stop taking new jobs, finish the
   ones they have, and are then replaced.
-- **Failure:** if a worker hangs or dies, the protection runs out on its own,
-  so a broken worker never blocks scaling or deployments for long.
+- **Failure:** if a worker dies, or a job hangs past its
+  [time limit](#recommended-celery-settings), the protection runs out on its
+  own, so a broken worker never blocks scaling or deployments for long.
 
 [docs/design.md](docs/design.md) explains how it works.
 
@@ -88,6 +89,7 @@ These aren't required, but they make the most of celery-keepalive:
 ```python
 app.conf.task_acks_late = True
 app.conf.worker_prefetch_multiplier = 1
+app.conf.task_time_limit = 60 * 60  # seconds; longer than your longest job
 ```
 
 - **`task_acks_late`:** a job is acknowledged when it finishes, not when it
@@ -98,6 +100,10 @@ app.conf.worker_prefetch_multiplier = 1
 - **`worker_prefetch_multiplier = 1`:** a busy worker doesn't hold on to jobs
   it hasn't started, so other workers can run them, and a worker that is
   draining for a deployment has less to finish.
+- **`task_time_limit`:** Celery kills a job that runs longer than this. A job
+  keeps its task protected for as long as it runs, so without a time limit a
+  job that hangs keeps its task protected forever. Set it longer than your
+  longest job.
 
 ## Contributing
 

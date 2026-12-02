@@ -67,30 +67,54 @@ def finished_file(job_output_dir: Path) -> Path:
     return job_output_dir / "finished"
 
 
-class RunTimedJob(Protocol):
-    def __call__(self, seconds: float = 0) -> None: ...
+class SendJob(Protocol):
+    def __call__(self, task: str, *args: object) -> None: ...
 
 
 @pytest.fixture
-def run_timed_job(
-    stack: DockerCompose,
-    worker: str,
-    finished_file: Path,
-) -> RunTimedJob:
-    """Sends the worker a timed job that runs for the given seconds."""
+def send_job(stack: DockerCompose, worker: str) -> SendJob:
+    """Sends the worker a job: one of the tasks in app.py, with its arguments."""
 
-    def run(seconds: float = 0) -> None:
+    def send(task: str, *args: object) -> None:
         stack.exec_in_container(
             [
                 "celery",
                 "--app",
                 "app",
                 "call",
-                "app.timed_job",
+                f"app.{task}",
                 "--args",
-                json.dumps([finished_file.name, seconds]),
+                json.dumps(list(args)),
             ],
             service_name=worker,
         )
+
+    return send
+
+
+class RunTimedJob(Protocol):
+    def __call__(self, seconds: float = 0) -> None: ...
+
+
+@pytest.fixture
+def run_timed_job(send_job: SendJob, finished_file: Path) -> RunTimedJob:
+    """Sends the worker a timed job that runs for the given seconds."""
+
+    def run(seconds: float = 0) -> None:
+        send_job("timed_job", finished_file.name, seconds)
+
+    return run
+
+
+class RunHangingJob(Protocol):
+    def __call__(self) -> None: ...
+
+
+@pytest.fixture
+def run_hanging_job(send_job: SendJob) -> RunHangingJob:
+    """Sends the worker a job that hangs until Celery kills it."""
+
+    def run() -> None:
+        send_job("hanging_job")
 
     return run
