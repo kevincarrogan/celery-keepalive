@@ -31,6 +31,12 @@ PROTECTIONS_WITH_RENEWALS = 3
 # How long the test lets the job run while it waits for the renewals.
 RENEWAL_TIMEOUT_SECONDS = 5
 
+# Long enough for a job to renew its protection a few times.
+SHORT_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 3
+
+# How long the test watches for renewals after the job has finished.
+AFTER_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 5
+
 
 @dataclass(frozen=True)
 class FakeWorker:
@@ -153,3 +159,23 @@ def test_in_ecs_a_running_job_renews_its_tasks_protection(
     assert (
         requests[:PROTECTIONS_WITH_RENEWALS] == [protection] * PROTECTIONS_WITH_RENEWALS
     )
+
+
+def test_in_ecs_a_finished_job_stops_renewing_its_tasks_protection(
+    worker: FakeWorker,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    # Kept alive, as the worker keeps its steps.
+    step = KeepaliveStep(worker)  # noqa: F841
+    task_prerun.send(sender=None)
+    time.sleep(SHORT_JOB_SECONDS)
+
+    task_postrun.send(sender=None)
+    requests_once_finished = len(httpserver.log)
+    time.sleep(AFTER_JOB_SECONDS)
+
+    assert len(httpserver.log) == requests_once_finished

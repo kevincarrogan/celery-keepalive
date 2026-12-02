@@ -5,7 +5,9 @@ which is what ECS goes by when it scales in.
 """
 
 import json
+import time
 import urllib.request
+from pathlib import Path
 from typing import Protocol
 
 import pytest
@@ -27,6 +29,15 @@ JOB_SECONDS = PROTECTION_TIMEOUT_SECONDS * 2
 
 # The protection when the job starts, then at least one renewal.
 RENEWED_PROTECT_REQUESTS = 2
+
+# keepalive_check_interval in app.py.
+CHECK_INTERVAL_SECONDS = 1
+
+# Long enough for the job to renew its protection a few times.
+SHORT_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 3
+
+# How long the test watches for renewals after the job has finished.
+AFTER_JOB_SECONDS = CHECK_INTERVAL_SECONDS * 5
 
 
 @pytest.fixture
@@ -103,3 +114,20 @@ def test_in_ecs_a_long_job_keeps_renewing_its_tasks_protection(
         lambda: protect_requests() >= RENEWED_PROTECT_REQUESTS,
         timeout_seconds=RENEWAL_TIMEOUT_SECONDS,
     )
+
+
+@pytest.mark.parametrize("worker", ["ecs-worker"])
+def test_in_ecs_a_finished_job_stops_renewing_its_tasks_protection(
+    run_timed_job: RunTimedJob,
+    finished_file: Path,
+    protect_requests: ProtectRequests,
+) -> None:
+    run_timed_job(seconds=SHORT_JOB_SECONDS)
+    wait_for(finished_file.exists)
+    # The job writes its finished-file just before Celery says it has finished.
+    time.sleep(CHECK_INTERVAL_SECONDS)
+    requests_once_finished = protect_requests()
+
+    time.sleep(AFTER_JOB_SECONDS)
+
+    assert protect_requests() == requests_once_finished
