@@ -39,9 +39,10 @@ uv add celery-keepalive
 - Python 3.12 or later
 - Celery workers running as ECS tasks, on Fargate or EC2
 - A task IAM role that allows `ecs:UpdateTaskProtection`
-- For [draining during deployments](#deployments) with the default channel, a
-  broker that supports Celery's remote control, such as Redis or RabbitMQ.
-  Amazon SQS doesn't, but you can [use another channel](#using-another-channel).
+- For [draining during deployments](#deployments) with the default running
+  versions, a broker that supports Celery's remote control, such as Redis or
+  RabbitMQ. Amazon SQS doesn't, but you can
+  [find running versions another way](#finding-running-versions-another-way).
 
 ## Usage
 

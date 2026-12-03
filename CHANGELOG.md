@@ -9,13 +9,28 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- `keepalive_drain_grace_period`: an old worker drains only once a newer
+  version has kept running for this long, 90 seconds by default, so a release
+  whose workers crash soon after starting no longer drains the old ones.
+- `keepalive_running_versions`, and `RunningVersions`, the contract for
+  finding out which versions are running another way, such as from Redis or
+  ECS.
 - `keepalive_drain_policy`, and `DrainPolicy`, the contract for a policy of
-  your own that decides whether a version a worker hears means it drains.
+  your own that decides whether the newest running version means a worker
+  drains.
 
 ### Changed
 
+- Workers drain by asking which versions are running, every check interval,
+  instead of announcing their version once as they start. The newest version
+  still wins.
 - A worker with an unknown `keepalive_` setting, such as a typo, refuses to
   start, with an error naming it.
+
+### Removed
+
+- `keepalive_version_channel`, and `VersionChannel`. A channel of your own
+  becomes a `RunningVersions` class.
 
 ## [0.2.0] - 2026-12-03
 
