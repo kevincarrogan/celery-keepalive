@@ -12,6 +12,7 @@ solves and how to use it, see the [README](../README.md).
 | `DryRunAgent`     | `agent.py`    | Stands in for `EcsAgent` in dry run: logs what it would protect.                    |
 | `JobRenewals`     | `renewals.py` | Protects the task as each job starts, and renews it until the job finishes.         |
 | `Draining`        | `draining.py` | Announces the worker's version, and drains it when it hears another.                |
+| `AnyOtherVersion` | `draining.py` | The default drain policy: drains on any version but the worker's own.               |
 | `WorkerDrainer`   | `draining.py` | Stops the worker's consumer taking new jobs.                                        |
 | `DryRunDrainer`   | `draining.py` | Stands in for `WorkerDrainer` in dry run: logs that it would drain.                 |
 | A version channel | `channels.py` | Carries versions between workers. The default uses Celery's remote control.         |
@@ -135,10 +136,10 @@ Celery broker:
    (a function returning the `GIT_COMMIT` environment variable by default).
 2. When a worker starts, it broadcasts its version to the other workers
    through Celery's remote control.
-3. A worker that hears a version different from its own cancels its queue
-   consumers, so it takes no new jobs. The cancelling is handed to the
-   consumer's own event loop with `call_soon`, since a channel of your own
-   may hear versions on another thread.
+3. A worker that hears a version different from its own (with the default
+   drain policy) cancels its queue consumers, so it takes no new jobs. The
+   cancelling is handed to the consumer's own event loop with `call_soon`,
+   since a channel of your own may hear versions on another thread.
 4. It finishes the jobs it already has. Their renewals stop and its
    protection lapses. ECS then replaces it with a worker on the new version.
 
@@ -146,8 +147,12 @@ Versions travel through a channel (`keepalive_version_channel`). The default,
 `RemoteControlChannel`, broadcasts a `keepalive_version_announced` remote
 control command. A worker's consumer runs that command in the main worker
 process, which sends Celery's `version_heard` signal to the listening
-`Draining`. A channel of your own replaces only this part: `Draining` still
-decides whether to drain.
+`Draining`. A channel of your own replaces only this part.
+
+`Draining` asks the drain policy (`keepalive_drain_policy`) whether each
+version it hears means the worker should drain. The default,
+`AnyOtherVersion`, says yes to any version but the worker's own. A policy of
+your own replaces only that decision: the drainer still does the draining.
 
 The most recently started version wins, so a rollback drains the newer
 workers the same way. No deploy pipeline step or AWS API call is needed.

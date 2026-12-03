@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- `keepalive_drain_policy`, and `DrainPolicy`, the contract for a policy of
+  your own that decides whether a version a worker hears means it drains.
+
 ### Changed
 
 - A worker with an unknown `keepalive_` setting, such as a typo, refuses to

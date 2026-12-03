@@ -135,8 +135,33 @@ class MyVersionChannel(VersionChannel):
 app.conf.keepalive_version_channel = "myproject.channels.MyVersionChannel"
 ```
 
-The channel only carries versions. celery-keepalive decides whether a version
-it hears means this worker should drain, and stops it taking new jobs.
+The channel only carries versions. The drain policy decides whether a version
+a worker hears means it should drain.
+
+#### Choosing when to drain
+
+By default, a worker drains on hearing any version but its own. To decide
+another way, such as draining only for a newer release, write a class with
+these methods and give its dotted path in `keepalive_drain_policy`.
+Subclassing `DrainPolicy` lets your type checker hold it to the contract:
+
+```python
+from celery import Celery
+from celery_keepalive import DrainPolicy
+
+
+class MyDrainPolicy(DrainPolicy):
+    def __init__(self, app: Celery) -> None:
+        """Called once per worker, as it starts."""
+
+    def should_drain(self, heard_version: str, version: str) -> bool:
+        """Called with each version the worker hears, and its own. True
+        drains the worker."""
+```
+
+```python
+app.conf.keepalive_drain_policy = "myproject.policies.MyDrainPolicy"
+```
 
 ### Trying it out
 
@@ -177,6 +202,7 @@ app.conf.keepalive_protection_minutes = 2
 | Setting                        | Default                                          | What it does                                                                  |
 | ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------- |
 | `keepalive_check_interval`     | `30`                                             | Seconds between renewals of a running job's protection.                       |
+| `keepalive_drain_policy`       | `celery_keepalive.draining.AnyOtherVersion`      | The class that decides whether a version a worker hears means it drains.      |
 | `keepalive_dry_run`            | `False`                                          | Log what the worker would protect and drain, without doing either.            |
 | `keepalive_protection_minutes` | `2`                                              | How long each protection lasts, and so how long an idle task stays protected. |
 | `keepalive_version`            | `celery_keepalive.versions.from_git_commit`      | The function that returns the worker's version, which it announces on start.  |
