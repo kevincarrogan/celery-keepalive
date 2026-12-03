@@ -121,7 +121,7 @@ class YesToEvery:
     def __init__(self, app: Celery) -> None:
         pass
 
-    def should_drain(self, heard_version: str, version: str) -> bool:
+    def should_drain(self, newest_version: str, version: str) -> bool:
         return True
 
 
@@ -132,7 +132,7 @@ class NeverDrain:
     def __init__(self, app: Celery) -> None:
         pass
 
-    def should_drain(self, heard_version: str, version: str) -> bool:
+    def should_drain(self, newest_version: str, version: str) -> bool:
         return False
 
 

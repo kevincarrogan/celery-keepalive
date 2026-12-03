@@ -46,30 +46,32 @@ class ConsumingWorker(Protocol):
 
 
 class DrainPolicy(Protocol):
-    """Decides whether a version the worker hears means it should drain."""
+    """Decides whether the newest running version, once it has run for the
+    grace period, means the worker should drain."""
 
-    def should_drain(self, heard_version: str, version: str) -> bool:
-        """Whether the worker, on version, should drain on hearing
-        heard_version."""
+    def should_drain(self, newest_version: str, version: str) -> bool:
+        """Whether the worker, on version, should drain for
+        newest_version."""
         ...
 
 
-class AnyOtherVersion(DrainPolicy):
-    """The default drain policy: drains on hearing any version but the
-    worker's own."""
+class AlwaysDrain(DrainPolicy):
+    """The default drain policy: drains for any newer version that has run
+    for the grace period."""
 
     def __init__(self, app: Celery) -> None:
         pass
 
-    def should_drain(self, heard_version: str, version: str) -> bool:
-        """Whether heard_version is another version."""
-        return heard_version != version
+    def should_drain(self, newest_version: str, version: str) -> bool:
+        """Always: the newer version has already run for the grace period."""
+        return True
 
 
 class Drainer(Protocol):
-    """Stops the worker taking new jobs, because it heard another version."""
+    """Stops the worker taking new jobs, because a newer version is
+    running."""
 
-    def drain(self, heard_version: str, version: str) -> None: ...
+    def drain(self, newest_version: str, version: str) -> None: ...
 
 
 class Clock(Protocol):
@@ -158,12 +160,12 @@ class WorkerDrainer:
     def __init__(self, worker: ConsumingWorker) -> None:
         self._worker = worker
 
-    def drain(self, heard_version: str, version: str) -> None:
+    def drain(self, newest_version: str, version: str) -> None:
         """Lets running jobs finish, and takes no new ones."""
         logger.info(
             "celery-keepalive draining: heard version %s, and this worker is "
             "version %s, so it takes no new jobs",
-            heard_version,
+            newest_version,
             version,
         )
 
@@ -176,11 +178,11 @@ class DryRunDrainer:
     """Stands in for WorkerDrainer in dry run: drains nothing, and logs what
     it would have done."""
 
-    def drain(self, heard_version: str, version: str) -> None:
+    def drain(self, newest_version: str, version: str) -> None:
         """Leaves the worker taking jobs."""
         logger.info(
             "celery-keepalive would drain: heard version %s, and this worker "
             "is version %s, so it would take no new jobs",
-            heard_version,
+            newest_version,
             version,
         )

@@ -12,7 +12,7 @@ from pydantic import ImportString
 from pydantic import ValidationError
 from pydantic import model_validator
 
-from celery_keepalive.draining import AnyOtherVersion
+from celery_keepalive.draining import AlwaysDrain
 from celery_keepalive.draining import DrainPolicy
 from celery_keepalive.running_versions import RemoteControlVersions
 from celery_keepalive.running_versions import RunningVersions
@@ -68,7 +68,7 @@ class Settings(BaseModel):
     )
 
     keepalive_drain_policy: ImportString[Callable[[Celery], DrainPolicy]] = Field(
-        default=AnyOtherVersion,
+        default=AlwaysDrain,
     )
 
     @model_validator(mode="after")
