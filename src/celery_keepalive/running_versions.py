@@ -11,8 +11,6 @@ from celery.worker.control import inspect_command
 from pydantic import BaseModel
 from pydantic import ValidationError
 
-from celery_keepalive.channels import ControlState
-
 # The remote control command that asks a worker its version.
 RUNNING_VERSION_REQUESTED = "keepalive_running_version"
 
@@ -42,6 +40,20 @@ class RunningVersions(Protocol):
         """Each version with a worker running now, and when the earliest of
         those workers started."""
         ...
+
+
+class ControlConsumer(Protocol):
+    """The worker's consumer, as a remote control command sees it."""
+
+    @property
+    def app(self) -> Celery: ...
+
+
+class ControlState(Protocol):
+    """What Celery passes a remote control command about the worker."""
+
+    @property
+    def consumer(self) -> ControlConsumer: ...
 
 
 class RemoteControlVersions(RunningVersions):

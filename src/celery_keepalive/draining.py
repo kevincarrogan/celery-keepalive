@@ -11,7 +11,6 @@ from typing import Protocol
 import kombu
 from celery import Celery
 
-from celery_keepalive.channels import VersionChannel
 from celery_keepalive.running_versions import RunningVersions
 
 logger = logging.getLogger(__name__)
@@ -151,38 +150,6 @@ class Draining:
 
         self._drainer.drain(newest_version, self._version)
         return True
-
-
-class ChannelDraining:
-    """Announces the worker's version, and drains the worker when its drain
-    policy says a version it hears means it should."""
-
-    def __init__(
-        self,
-        version: str,
-        channel: VersionChannel,
-        policy: DrainPolicy,
-        drainer: Drainer,
-    ) -> None:
-        self._version = version
-        self._channel = channel
-        self._policy = policy
-        self._drainer = drainer
-
-    def start(self) -> None:
-        """Tells the other workers this worker's version, and listens for
-        theirs."""
-        self._channel.announce(self._version)
-        self._channel.listen(self._on_version)
-
-    def stop(self) -> None:
-        """Stops listening: the worker is stopping."""
-        self._channel.close()
-
-    def _on_version(self, heard_version: str) -> None:
-        if not self._policy.should_drain(heard_version, self._version):
-            return
-        self._drainer.drain(heard_version, self._version)
 
 
 class WorkerDrainer:

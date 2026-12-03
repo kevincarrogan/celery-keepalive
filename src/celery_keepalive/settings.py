@@ -12,10 +12,9 @@ from pydantic import ImportString
 from pydantic import ValidationError
 from pydantic import model_validator
 
-from celery_keepalive.channels import RemoteControlChannel
-from celery_keepalive.channels import VersionChannel
 from celery_keepalive.draining import AnyOtherVersion
 from celery_keepalive.draining import DrainPolicy
+from celery_keepalive.running_versions import RemoteControlVersions
 from celery_keepalive.running_versions import RunningVersions
 from celery_keepalive.versions import from_git_commit
 
@@ -58,19 +57,14 @@ class Settings(BaseModel):
         ge=0,
     )
 
-    # None, until running versions over remote control replaces the channel.
-    keepalive_running_versions: (
-        ImportString[Callable[[Celery], RunningVersions]] | None
-    ) = None
+    keepalive_running_versions: ImportString[Callable[[Celery], RunningVersions]] = (
+        Field(default=RemoteControlVersions)
+    )
 
     keepalive_dry_run: bool = Field(default=False, strict=True)
 
     keepalive_version: ImportString[Callable[[], str | None]] = Field(
         default=from_git_commit,
-    )
-
-    keepalive_version_channel: ImportString[Callable[[Celery], VersionChannel]] = Field(
-        default=RemoteControlChannel,
     )
 
     keepalive_drain_policy: ImportString[Callable[[Celery], DrainPolicy]] = Field(

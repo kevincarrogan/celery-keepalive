@@ -1,9 +1,9 @@
-"""During a deployment, workers tell each other their versions so old ones drain."""
+"""During a deployment, old workers drain once a newer version has been running
+for the grace period."""
 
 import logging
 import sys
 import time
-from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC
@@ -44,21 +44,18 @@ ENABLED_WITH_VERSION_MESSAGE = (
 # A version other than VERSION, as a newer deployment's workers would have.
 OTHER_VERSION = "v2"
 
-# What a worker with VERSION logs when it hears OTHER_VERSION.
+# What a worker with VERSION logs when it drains for OTHER_VERSION.
 DRAINING_MESSAGE = (
     f"celery-keepalive draining: heard version {OTHER_VERSION}, and this "
     f"worker is version {VERSION}, so it takes no new jobs"
 )
 
-# What a worker with VERSION logs in dry run when it hears OTHER_VERSION.
+# What a worker with VERSION logs in dry run, where it would drain for
+# OTHER_VERSION.
 WOULD_DRAIN_MESSAGE = (
     f"celery-keepalive would drain: heard version {OTHER_VERSION}, and this "
     f"worker is version {VERSION}, so it would take no new jobs"
 )
-
-# Where the config finds the recording channel, which the
-# announced_versions fixture puts in this module.
-CHANNEL_CLASS = "tests.test_draining.RecordingChannel"
 
 # Where the config finds a drain policy that never drains: NeverDrain, below.
 NEVER_DRAIN_POLICY = "tests.test_draining.NeverDrain"
@@ -82,11 +79,6 @@ DRAIN_TIMEOUT_SECONDS = 5
 # Long enough for the worker to check several times.
 SEVERAL_CHECKS_SECONDS = CHECK_INTERVAL_SECONDS * 5
 
-# The default running versions, which asks the workers over remote control.
-REMOTE_CONTROL_VERSIONS_CLASS = (
-    "celery_keepalive.running_versions.RemoteControlVersions"
-)
-
 # When the worker starts, for tests that need to know it.
 WORKER_STARTED_AT = datetime(2026, 12, 3, 9, 30, tzinfo=UTC)
 
@@ -106,8 +98,15 @@ CHECK_FAILED_MESSAGE = (
 # the command.
 UNKNOWN_COMMAND_REPLY = {"error": f"KeyError('{RUNNING_VERSION_REQUESTED}')"}
 
-# The command workers broadcast to announce their version to each other.
-VERSION_ANNOUNCED = "keepalive_version_announced"
+
+def wait_for_drain(consumer: FakeConsumer) -> None:
+    """Waits until the consumer has stopped taking jobs from every queue, or
+    DRAIN_TIMEOUT_SECONDS have passed."""
+    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
+    while consumer.cancelled_queues != QUEUE_NAMES:
+        if time.monotonic() > deadline:
+            return
+        time.sleep(CHECK_INTERVAL_SECONDS)
 
 
 def release_from_image() -> str:
@@ -193,65 +192,6 @@ def remote_control(worker: FakeWorker) -> FakeRemoteControl:
     return control
 
 
-class ChannelTraffic:
-    """What passes through the recording channel: the versions the worker
-    announces, and versions other workers announce, which it hears."""
-
-    def __init__(self) -> None:
-        self._announced: list[str] = []
-        self._listeners: list[Callable[[str], None]] = []
-
-    @property
-    def announced(self) -> list[str]:
-        return list(self._announced)
-
-    def announce(self, version: str) -> None:
-        self._announced.append(version)
-
-    def listen(self, on_version: Callable[[str], None]) -> None:
-        self._listeners.append(on_version)
-
-    def stop_listening(self, on_version: Callable[[str], None]) -> None:
-        if on_version in self._listeners:
-            self._listeners.remove(on_version)
-
-    def hear(self, version: str) -> None:
-        """Plays another worker announcing its version."""
-        for on_version in self._listeners:
-            on_version(version)
-
-
-@pytest.fixture
-def channel_traffic(monkeypatch: pytest.MonkeyPatch) -> ChannelTraffic:
-    """The traffic through the channel CHANNEL_CLASS names."""
-    traffic = ChannelTraffic()
-
-    class RecordingChannel:
-        """Stands in for a project's own channel, carrying its traffic."""
-
-        def __init__(self, app: Celery) -> None:
-            self._listeners: list[Callable[[str], None]] = []
-
-        def announce(self, version: str) -> None:
-            traffic.announce(version)
-
-        def listen(self, on_version: Callable[[str], None]) -> None:
-            self._listeners.append(on_version)
-            traffic.listen(on_version)
-
-        def close(self) -> None:
-            for on_version in self._listeners:
-                traffic.stop_listening(on_version)
-
-    monkeypatch.setattr(
-        sys.modules[__name__],
-        "RecordingChannel",
-        RecordingChannel,
-        raising=False,
-    )
-    return traffic
-
-
 class RunningVersionsUnreachable(Exception):
     """Stands in for whatever a project's own running versions raises when it
     can't find out, such as its store being down."""
@@ -306,165 +246,6 @@ def versions_running(monkeypatch: pytest.MonkeyPatch) -> VersionsRunning:
     return versions
 
 
-def test_in_ecs_a_starting_worker_announces_its_version(
-    build_step: BuildStep,
-    remote_control: FakeRemoteControl,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-
-    build_step()
-
-    assert remote_control.broadcasts == [(VERSION_ANNOUNCED, {"version": VERSION})]
-
-
-def test_in_ecs_a_worker_that_hears_another_version_stops_taking_jobs(
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    build_step()
-    # Celery runs a remote control command by looking it up by name.
-    handle_command = Panel.data[VERSION_ANNOUNCED]
-
-    handle_command(FakeControlState(consumer), version=OTHER_VERSION)
-
-    assert consumer.cancelled_queues == QUEUE_NAMES
-
-
-def test_in_ecs_a_worker_with_no_version_keeps_taking_jobs_whatever_it_hears(
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    build_step()
-    # Celery runs a remote control command by looking it up by name.
-    handle_command = Panel.data[VERSION_ANNOUNCED]
-
-    handle_command(FakeControlState(consumer), version=OTHER_VERSION)
-
-    assert consumer.cancelled_queues == []
-
-
-def test_in_ecs_a_starting_worker_announces_the_version_its_function_returns(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    remote_control: FakeRemoteControl,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    worker.app.conf.keepalive_version = VERSION_FUNCTION
-
-    build_step()
-
-    assert remote_control.broadcasts == [
-        (VERSION_ANNOUNCED, {"version": CONFIGURED_VERSION}),
-    ]
-
-
-def test_in_ecs_a_worker_whose_function_returns_a_version_drains_on_hearing_another(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    worker.app.conf.keepalive_version = VERSION_FUNCTION
-    build_step()
-    # Celery runs a remote control command by looking it up by name.
-    handle_command = Panel.data[VERSION_ANNOUNCED]
-
-    handle_command(FakeControlState(consumer), version=OTHER_VERSION)
-
-    assert consumer.cancelled_queues == QUEUE_NAMES
-
-
-def test_in_ecs_a_starting_worker_with_no_version_announces_nothing(
-    build_step: BuildStep,
-    remote_control: FakeRemoteControl,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-
-    build_step()
-
-    assert remote_control.broadcasts == []
-
-
-def test_in_ecs_a_starting_worker_announces_through_its_configured_channel(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    channel_traffic: ChannelTraffic,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
-
-    build_step()
-
-    assert channel_traffic.announced == [VERSION]
-
-
-def test_in_ecs_a_worker_whose_channel_hears_another_version_stops_taking_jobs(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    channel_traffic: ChannelTraffic,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
-    build_step()
-
-    channel_traffic.hear(OTHER_VERSION)
-
-    assert consumer.cancelled_queues == QUEUE_NAMES
-
-
-def test_in_ecs_once_its_worker_stops_a_worker_no_longer_drains(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    channel_traffic: ChannelTraffic,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
-    step = build_step()
-    # As Celery does when the worker stops.
-    step.stop(worker)
-
-    channel_traffic.hear(OTHER_VERSION)
-
-    assert consumer.cancelled_queues == []
-
-
-def test_in_ecs_once_its_worker_stops_a_worker_hearing_over_remote_control_no_longer_drains(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    step = build_step()
-    # As Celery does when the worker stops.
-    step.stop(worker)
-    # Celery runs a remote control command by looking it up by name.
-    handle_command = Panel.data[VERSION_ANNOUNCED]
-
-    handle_command(FakeControlState(consumer), version=OTHER_VERSION)
-
-    assert consumer.cancelled_queues == []
-
-
 def test_in_ecs_a_worker_with_a_version_says_so_as_it_starts(
     build_step: BuildStep,
     remote_control: FakeRemoteControl,
@@ -478,98 +259,6 @@ def test_in_ecs_a_worker_with_a_version_says_so_as_it_starts(
     build_step()
 
     assert caplog.messages == [ENABLED_WITH_VERSION_MESSAGE]
-
-
-def test_in_ecs_a_worker_that_hears_another_version_says_it_is_draining(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    channel_traffic: ChannelTraffic,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    caplog.set_level(logging.INFO)
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
-    build_step()
-    caplog.clear()
-
-    channel_traffic.hear(OTHER_VERSION)
-
-    assert caplog.messages == [DRAINING_MESSAGE]
-
-
-def test_in_ecs_a_worker_that_hears_its_own_version_keeps_taking_jobs(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    channel_traffic: ChannelTraffic,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
-    build_step()
-
-    channel_traffic.hear(VERSION)
-
-    assert consumer.cancelled_queues == []
-
-
-def test_in_ecs_in_dry_run_a_worker_that_hears_another_version_keeps_taking_jobs(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    channel_traffic: ChannelTraffic,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
-    worker.app.conf.keepalive_dry_run = True
-    build_step()
-
-    channel_traffic.hear(OTHER_VERSION)
-
-    assert consumer.cancelled_queues == []
-
-
-def test_in_ecs_in_dry_run_a_worker_that_hears_another_version_says_it_would_drain(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    channel_traffic: ChannelTraffic,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    caplog.set_level(logging.INFO)
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
-    worker.app.conf.keepalive_dry_run = True
-    build_step()
-    caplog.clear()
-
-    channel_traffic.hear(OTHER_VERSION)
-
-    assert caplog.messages == [WOULD_DRAIN_MESSAGE]
-
-
-def test_in_ecs_a_worker_whose_drain_policy_says_no_keeps_taking_jobs(
-    worker: FakeWorker,
-    build_step: BuildStep,
-    consumer: FakeConsumer,
-    channel_traffic: ChannelTraffic,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
-    worker.app.conf.keepalive_drain_policy = NEVER_DRAIN_POLICY
-    build_step()
-
-    channel_traffic.hear(OTHER_VERSION)
-
-    assert consumer.cancelled_queues == []
 
 
 def test_in_ecs_a_worker_stops_taking_jobs_once_a_newer_version_has_run_for_the_grace_period(
@@ -588,11 +277,7 @@ def test_in_ecs_a_worker_stops_taking_jobs_once_a_newer_version_has_run_for_the_
     versions_running.start(OTHER_VERSION, newer_started_at)
 
     build_step()
-    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
-    while consumer.cancelled_queues != QUEUE_NAMES:
-        if time.monotonic() > deadline:
-            break
-        time.sleep(CHECK_INTERVAL_SECONDS)
+    wait_for_drain(consumer)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
 
@@ -691,7 +376,6 @@ def test_in_ecs_a_worker_answers_a_request_for_its_running_version(
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
     monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_running_versions = REMOTE_CONTROL_VERSIONS_CLASS
     with time_machine.travel(WORKER_STARTED_AT, tick=False):
         build_step()
     # Celery runs a remote control command by looking it up by name.
@@ -714,7 +398,6 @@ def test_in_ecs_a_worker_drains_once_the_earliest_worker_on_a_newer_version_answ
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
     monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_running_versions = REMOTE_CONTROL_VERSIONS_CLASS
     worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
     earliest_newer_started_at = datetime.now(UTC) - GRACE_PERIOD
     remote_control.reply_with(
@@ -743,11 +426,7 @@ def test_in_ecs_a_worker_drains_once_the_earliest_worker_on_a_newer_version_answ
     )
 
     build_step()
-    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
-    while consumer.cancelled_queues != QUEUE_NAMES:
-        if time.monotonic() > deadline:
-            break
-        time.sleep(CHECK_INTERVAL_SECONDS)
+    wait_for_drain(consumer)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
 
@@ -769,11 +448,7 @@ def test_in_ecs_a_worker_whose_check_fails_checks_again_at_the_next_interval(
     versions_running.fail_next_check()
 
     build_step()
-    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
-    while consumer.cancelled_queues != QUEUE_NAMES:
-        if time.monotonic() > deadline:
-            break
-        time.sleep(CHECK_INTERVAL_SECONDS)
+    wait_for_drain(consumer)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
 
@@ -808,7 +483,6 @@ def test_in_ecs_a_worker_leaves_out_answers_that_are_not_a_running_version(
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
     monkeypatch.setenv("GIT_COMMIT", VERSION)
-    worker.app.conf.keepalive_running_versions = REMOTE_CONTROL_VERSIONS_CLASS
     worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
     newer_started_at = datetime.now(UTC) - GRACE_PERIOD
     remote_control.reply_with(
@@ -830,11 +504,7 @@ def test_in_ecs_a_worker_leaves_out_answers_that_are_not_a_running_version(
     )
 
     build_step()
-    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
-    while consumer.cancelled_queues != QUEUE_NAMES:
-        if time.monotonic() > deadline:
-            break
-        time.sleep(CHECK_INTERVAL_SECONDS)
+    wait_for_drain(consumer)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
 
@@ -846,7 +516,6 @@ def test_in_ecs_a_worker_with_no_version_answers_a_request_for_its_running_versi
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    worker.app.conf.keepalive_running_versions = REMOTE_CONTROL_VERSIONS_CLASS
     build_step()
     # Celery runs a remote control command by looking it up by name.
     handle_command = Panel.data[RUNNING_VERSION_REQUESTED]
@@ -854,3 +523,135 @@ def test_in_ecs_a_worker_with_no_version_answers_a_request_for_its_running_versi
     reply = handle_command(FakeControlState(consumer))
 
     assert reply == {"version": None}
+
+
+def test_in_ecs_a_worker_with_no_version_keeps_taking_jobs_whatever_is_running(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    versions_running.start(OTHER_VERSION, datetime.now(UTC) - GRACE_PERIOD)
+
+    build_step()
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+
+    assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_a_worker_answers_with_the_version_its_function_returns(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    worker.app.conf.keepalive_version = VERSION_FUNCTION
+    with time_machine.travel(WORKER_STARTED_AT, tick=False):
+        build_step()
+    # Celery runs a remote control command by looking it up by name.
+    handle_command = Panel.data[RUNNING_VERSION_REQUESTED]
+
+    reply = handle_command(FakeControlState(consumer))
+
+    assert reply == {
+        "version": CONFIGURED_VERSION,
+        "started_at": WORKER_STARTED_AT.isoformat(),
+    }
+
+
+def test_in_ecs_once_its_worker_stops_a_worker_no_longer_drains(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    versions_running.start(VERSION, newer_started_at - GRACE_PERIOD)
+    versions_running.start(OTHER_VERSION, newer_started_at)
+    step = build_step()
+
+    # As Celery does when the worker stops.
+    step.stop(worker)
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+
+    assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_a_worker_that_drains_says_so(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    versions_running.start(VERSION, newer_started_at - GRACE_PERIOD)
+    versions_running.start(OTHER_VERSION, newer_started_at)
+    build_step()
+    caplog.clear()
+
+    wait_for_drain(consumer)
+
+    assert caplog.messages == [DRAINING_MESSAGE]
+
+
+def test_in_ecs_in_dry_run_a_worker_keeps_taking_jobs_once_a_newer_version_has_run_for_the_grace_period(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    worker.app.conf.keepalive_dry_run = True
+    newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    versions_running.start(VERSION, newer_started_at - GRACE_PERIOD)
+    versions_running.start(OTHER_VERSION, newer_started_at)
+
+    build_step()
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+
+    assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_in_dry_run_a_worker_says_it_would_drain(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    worker.app.conf.keepalive_dry_run = True
+    newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    versions_running.start(VERSION, newer_started_at - GRACE_PERIOD)
+    versions_running.start(OTHER_VERSION, newer_started_at)
+    build_step()
+    caplog.clear()
+
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+
+    assert caplog.messages == [WOULD_DRAIN_MESSAGE]
