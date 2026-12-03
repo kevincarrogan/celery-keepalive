@@ -26,7 +26,7 @@ test *args:
 [group('quality')]
 [positional-arguments]
 test-e2e *args:
-    uv run pytest e2e "$@"
+    uv run pytest -o testpaths=e2e "$@"
 
 # Run the test suite with a coverage report
 [group('quality')]
