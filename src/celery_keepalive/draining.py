@@ -51,10 +51,12 @@ class Draining:
         version: str,
         channel: VersionChannel,
         worker: ConsumingWorker,
+        dry_run: bool,
     ) -> None:
         self._version = version
         self._channel = channel
         self._worker = worker
+        self._dry_run = dry_run
 
     def start(self) -> None:
         """Tells the other workers this worker's version, and listens for
@@ -75,6 +77,8 @@ class Draining:
             heard_version,
             self._version,
         )
+        if self._dry_run:
+            return
         stop_taking_jobs(self._worker.consumer)
 
 

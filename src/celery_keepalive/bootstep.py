@@ -67,6 +67,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
             version,
             configured.keepalive_version_channel(worker.app),
             worker,
+            dry_run=configured.keepalive_dry_run,
         )
         self._draining.start()
 
