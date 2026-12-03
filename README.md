@@ -138,6 +138,33 @@ app.conf.keepalive_version_channel = "myproject.channels.MyVersionChannel"
 The channel only carries versions. celery-keepalive decides whether a version
 it hears means this worker should drain, and stops it taking new jobs.
 
+### Trying it out
+
+To see what celery-keepalive would do in an application you already run,
+before it changes anything, turn on dry run:
+
+```python
+app.conf.keepalive_dry_run = True
+```
+
+The worker then does everything except protect its task and drain. Instead,
+it logs what it would have done: `would protect the task` for each protection,
+at debug, and `would drain` at info when it hears another version. That shows
+that ECS sets `ECS_AGENT_URI`, that your settings and versions are what you
+expect, that jobs start and finish protection on your pool, and that versions
+cross your broker during a deployment.
+
+Dry run can't show that the task role allows `ecs:UpdateTaskProtection`, or
+that ECS holds off. Turning protection on is the low-risk next step: at worst,
+a task stays protected for one protection period longer than it needed.
+
+In a deployment, dry run shows each old worker hearing the new version, and
+when it would have started draining. It can't show the rest: the old worker
+finishing its jobs, its protection lapsing, and only then being replaced,
+since nothing is protected and ECS replaces it as it does today. To see that,
+deploy with dry run off, in a staging copy of your application first if you
+have one.
+
 ## Configuration
 
 Settings go in your Celery config, alongside the rest:
@@ -150,6 +177,7 @@ app.conf.keepalive_protection_minutes = 2
 | Setting                        | Default                                          | What it does                                                                  |
 | ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------- |
 | `keepalive_check_interval`     | `30`                                             | Seconds between renewals of a running job's protection.                       |
+| `keepalive_dry_run`            | `False`                                          | Log what the worker would protect and drain, without doing either.            |
 | `keepalive_protection_minutes` | `2`                                              | How long each protection lasts, and so how long an idle task stays protected. |
 | `keepalive_version`            | `celery_keepalive.versions.from_git_commit`      | The function that returns the worker's version, which it announces on start.  |
 | `keepalive_version_channel`    | `celery_keepalive.channels.RemoteControlChannel` | The class workers announce and hear versions through.                         |
