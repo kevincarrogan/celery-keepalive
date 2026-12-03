@@ -42,6 +42,27 @@ class ConsumingWorker(Protocol):
     def consumer(self) -> Consumer: ...
 
 
+class DrainPolicy(Protocol):
+    """Decides whether a version the worker hears means it should drain."""
+
+    def should_drain(self, heard_version: str, version: str) -> bool:
+        """Whether the worker, on version, should drain on hearing
+        heard_version."""
+        ...
+
+
+class AnyOtherVersion(DrainPolicy):
+    """The default drain policy: drains on hearing any version but the
+    worker's own."""
+
+    def __init__(self, app: Celery) -> None:
+        pass
+
+    def should_drain(self, heard_version: str, version: str) -> bool:
+        """Whether heard_version is another version."""
+        return heard_version != version
+
+
 class Drainer(Protocol):
     """Stops the worker taking new jobs, because it heard another version."""
 
@@ -49,17 +70,19 @@ class Drainer(Protocol):
 
 
 class Draining:
-    """Announces the worker's version, and drains the worker when it hears
-    another."""
+    """Announces the worker's version, and drains the worker when its drain
+    policy says a version it hears means it should."""
 
     def __init__(
         self,
         version: str,
         channel: VersionChannel,
+        policy: DrainPolicy,
         drainer: Drainer,
     ) -> None:
         self._version = version
         self._channel = channel
+        self._policy = policy
         self._drainer = drainer
 
     def start(self) -> None:
@@ -73,7 +96,7 @@ class Draining:
         self._channel.close()
 
     def _on_version(self, heard_version: str) -> None:
-        if heard_version == self._version:
+        if not self._policy.should_drain(heard_version, self._version):
             return
         self._drainer.drain(heard_version, self._version)
 

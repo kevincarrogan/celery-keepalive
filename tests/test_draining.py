@@ -54,6 +54,9 @@ WOULD_DRAIN_MESSAGE = (
 # announced_versions fixture puts in this module.
 CHANNEL_CLASS = "tests.test_draining.RecordingChannel"
 
+# Where the config finds a drain policy that never drains: NeverDrain, below.
+NEVER_DRAIN_POLICY = "tests.test_draining.NeverDrain"
+
 # The command workers broadcast to announce their version to each other.
 VERSION_ANNOUNCED = "keepalive_version_announced"
 
@@ -61,6 +64,17 @@ VERSION_ANNOUNCED = "keepalive_version_announced"
 def release_from_image() -> str:
     """Stands in for a project's own way of working out its version."""
     return CONFIGURED_VERSION
+
+
+class NeverDrain:
+    """Stands in for a project's own drain policy, which says no to every
+    version."""
+
+    def __init__(self, app: Celery) -> None:
+        pass
+
+    def should_drain(self, heard_version: str, version: str) -> bool:
+        return False
 
 
 class FakeRemoteControl(Control):
@@ -417,3 +431,21 @@ def test_in_ecs_in_dry_run_a_worker_that_hears_another_version_says_it_would_dra
     channel_traffic.hear(OTHER_VERSION)
 
     assert caplog.messages == [WOULD_DRAIN_MESSAGE]
+
+
+def test_in_ecs_a_worker_whose_drain_policy_says_no_keeps_taking_jobs(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    channel_traffic: ChannelTraffic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
+    worker.app.conf.keepalive_drain_policy = NEVER_DRAIN_POLICY
+    build_step()
+
+    channel_traffic.hear(OTHER_VERSION)
+
+    assert consumer.cancelled_queues == []

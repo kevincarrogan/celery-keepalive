@@ -14,6 +14,8 @@ from pydantic import model_validator
 
 from celery_keepalive.channels import RemoteControlChannel
 from celery_keepalive.channels import VersionChannel
+from celery_keepalive.draining import AnyOtherVersion
+from celery_keepalive.draining import DrainPolicy
 from celery_keepalive.versions import from_git_commit
 
 DEFAULT_PROTECTION_MINUTES = 2
@@ -54,6 +56,10 @@ class Settings(BaseModel):
 
     keepalive_version_channel: ImportString[Callable[[Celery], VersionChannel]] = Field(
         default=RemoteControlChannel,
+    )
+
+    keepalive_drain_policy: ImportString[Callable[[Celery], DrainPolicy]] = Field(
+        default=AnyOtherVersion,
     )
 
     @model_validator(mode="after")

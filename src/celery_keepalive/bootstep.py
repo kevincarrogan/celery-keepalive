@@ -71,6 +71,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
         self._draining = Draining(
             version,
             configured.keepalive_version_channel(worker.app),
+            configured.keepalive_drain_policy(worker.app),
             drainer,
         )
         self._draining.start()
