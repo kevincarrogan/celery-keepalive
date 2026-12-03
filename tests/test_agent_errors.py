@@ -31,6 +31,9 @@ AGENT_ANSWERS = [200, 500, 200]
 # The job's first protection fails, then the next is answered.
 AGENT_FAILS_FIRST = [500, 200]
 
+# How each warning about JOB_ID's failed protection starts.
+COULD_NOT_PROTECT = f"celery-keepalive could not protect the task for job {JOB_ID}: "
+
 # The agent's two ways of reporting a problem in a reply, and the warning the
 # step logs for each.
 TASK_ARN = "arn:aws:ecs:eu-west-2:123456789012:task/cluster/abc123"
@@ -42,8 +45,7 @@ AGENT_FAILURE = {
     },
 }
 AGENT_FAILURE_WARNING = (
-    "celery-keepalive could not protect the task: "
-    "TASK_NOT_VALID: The task is not part of a service."
+    f"{COULD_NOT_PROTECT}TASK_NOT_VALID: The task is not part of a service."
 )
 AGENT_ERROR = {
     "error": {
@@ -53,14 +55,11 @@ AGENT_ERROR = {
     },
 }
 AGENT_ERROR_WARNING = (
-    "celery-keepalive could not protect the task: "
-    "AccessDeniedException: "
+    f"{COULD_NOT_PROTECT}AccessDeniedException: "
     "User is not authorized to perform ecs:UpdateTaskProtection."
 )
 
-NOT_JSON_WARNING = (
-    "celery-keepalive could not protect the task: the agent's reply was not understood"
-)
+NOT_JSON_WARNING = f"{COULD_NOT_PROTECT}the agent's reply was not understood"
 
 # How long a silent agent keeps a request waiting: far longer than the step
 # should wait for it.

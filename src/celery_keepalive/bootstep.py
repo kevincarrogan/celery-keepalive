@@ -139,7 +139,11 @@ class KeepaliveStep(bootsteps.StartStopStep):
         try:
             self._send_protection()
         except (OSError, ProtectionFailed) as error:
-            logger.warning("celery-keepalive could not protect the task: %s", error)
+            logger.warning(
+                "celery-keepalive could not protect the task for job %s: %s",
+                task_id,
+                error,
+            )
             return
         logger.debug(
             "celery-keepalive protected the task for %d minutes, for job %s",
