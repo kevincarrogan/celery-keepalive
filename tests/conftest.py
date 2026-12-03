@@ -1,4 +1,5 @@
 import os
+from collections.abc import Callable
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
@@ -6,6 +7,7 @@ from unittest import mock
 
 import pytest
 from celery import Celery
+from kombu import Queue
 
 from celery_keepalive import KeepaliveStep
 
@@ -16,6 +18,9 @@ ECS_AGENT_URI = f"http://{AGENT_HOST}:{AGENT_PORT}"
 
 PROTECTION_PATH = "/task-protection/v1/state"
 
+# The queues the worker consumes from.
+QUEUE_NAMES = ["celery", "reports"]
+
 
 @pytest.fixture(autouse=True)
 def clean_environment() -> Iterator[None]:
@@ -24,20 +29,51 @@ def clean_environment() -> Iterator[None]:
         yield
 
 
+class FakeConsumer:
+    """Stands in for the worker's consumer: runs scheduled calls straight
+    away, and records which queues it stops consuming from."""
+
+    def __init__(self, app: Celery, queue_names: list[str]) -> None:
+        self.app = app
+        self.task_consumer = FakeTaskConsumer([Queue(name) for name in queue_names])
+        self._cancelled_queues: list[str] = []
+
+    @property
+    def cancelled_queues(self) -> list[str]:
+        return list(self._cancelled_queues)
+
+    def call_soon(self, callback: Callable[..., object], *args: object) -> None:
+        callback(*args)
+
+    def cancel_task_queue(self, queue: str) -> None:
+        self._cancelled_queues.append(queue)
+
+
+@dataclass(frozen=True)
+class FakeTaskConsumer:
+    """The consumer's kombu consumer, holding the queues it consumes from."""
+
+    queues: list[Queue]
+
+
 @dataclass(frozen=True)
 class FakeWorker:
     """Stands in for the worker Celery builds the step with.
 
-    The step reads its settings from the worker's Celery app config.
+    The step reads its settings from the worker's Celery app config, and
+    drains its consumer.
     """
 
     app: Celery
+    consumer: FakeConsumer
 
 
 @pytest.fixture
 def worker() -> FakeWorker:
-    """A worker whose app has the default config, unless a test sets more."""
-    return FakeWorker(app=Celery())
+    """A worker whose app has the default config, unless a test sets more,
+    and whose consumer shares its app."""
+    app = Celery()
+    return FakeWorker(app=app, consumer=FakeConsumer(app, QUEUE_NAMES))
 
 
 @pytest.fixture(scope="session")

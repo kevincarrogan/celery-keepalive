@@ -10,9 +10,10 @@ import pytest
 from celery import Celery
 from celery.app.control import Control
 from celery.worker.control import Panel
-from kombu import Queue
 
+from tests.conftest import QUEUE_NAMES
 from tests.conftest import BuildStep
+from tests.conftest import FakeConsumer
 from tests.conftest import FakeWorker
 
 # The worker's version, as a deployment would set it.
@@ -26,9 +27,6 @@ VERSION_FUNCTION = "tests.test_draining.release_from_image"
 
 # A version other than VERSION, as a newer deployment's workers would have.
 OTHER_VERSION = "v2"
-
-# The queues the hearing worker consumes from.
-QUEUE_NAMES = ["celery", "reports"]
 
 # Where the config finds the recording channel, which the
 # announced_versions fixture puts in this module.
@@ -64,33 +62,6 @@ class FakeRemoteControl(Control):
         self._broadcasts.append((command, dict(arguments or {})))
 
 
-class FakeConsumer:
-    """Stands in for the worker's consumer: runs scheduled calls straight
-    away, and records which queues it stops consuming from."""
-
-    def __init__(self, app: Celery, queue_names: list[str]) -> None:
-        self.app = app
-        self.task_consumer = FakeTaskConsumer([Queue(name) for name in queue_names])
-        self._cancelled_queues: list[str] = []
-
-    @property
-    def cancelled_queues(self) -> list[str]:
-        return list(self._cancelled_queues)
-
-    def call_soon(self, callback: Callable[..., object], *args: object) -> None:
-        callback(*args)
-
-    def cancel_task_queue(self, queue: str) -> None:
-        self._cancelled_queues.append(queue)
-
-
-@dataclass(frozen=True)
-class FakeTaskConsumer:
-    """The consumer's kombu consumer, holding the queues it consumes from."""
-
-    queues: list[Queue]
-
-
 @dataclass(frozen=True)
 class FakeControlState:
     """Stands in for the state Celery passes a remote control command."""
@@ -99,15 +70,16 @@ class FakeControlState:
 
 
 @pytest.fixture
-def consumer(worker: FakeWorker) -> FakeConsumer:
-    """The worker's consumer, sharing its app and so its config."""
-    return FakeConsumer(worker.app, QUEUE_NAMES)
+def worker() -> FakeWorker:
+    """A worker whose app uses the fake remote control."""
+    app = Celery(control=FakeRemoteControl)
+    return FakeWorker(app=app, consumer=FakeConsumer(app, QUEUE_NAMES))
 
 
 @pytest.fixture
-def worker() -> FakeWorker:
-    """A worker whose app uses the fake remote control."""
-    return FakeWorker(app=Celery(control=FakeRemoteControl))
+def consumer(worker: FakeWorker) -> FakeConsumer:
+    """The worker's consumer."""
+    return worker.consumer
 
 
 @pytest.fixture
@@ -118,19 +90,46 @@ def remote_control(worker: FakeWorker) -> FakeRemoteControl:
     return control
 
 
+class ChannelTraffic:
+    """What passes through the recording channel: the versions the worker
+    announces, and versions other workers announce, which it hears."""
+
+    def __init__(self) -> None:
+        self._announced: list[str] = []
+        self._listeners: list[Callable[[str], None]] = []
+
+    @property
+    def announced(self) -> list[str]:
+        return list(self._announced)
+
+    def announce(self, version: str) -> None:
+        self._announced.append(version)
+
+    def listen(self, on_version: Callable[[str], None]) -> None:
+        self._listeners.append(on_version)
+
+    def hear(self, version: str) -> None:
+        """Plays another worker announcing its version."""
+        for on_version in self._listeners:
+            on_version(version)
+
+
 @pytest.fixture
-def announced_versions(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The versions announced through the channel CHANNEL_CLASS names."""
-    versions: list[str] = []
+def channel_traffic(monkeypatch: pytest.MonkeyPatch) -> ChannelTraffic:
+    """The traffic through the channel CHANNEL_CLASS names."""
+    traffic = ChannelTraffic()
 
     class RecordingChannel:
-        """Stands in for a project's own channel: records what it announces."""
+        """Stands in for a project's own channel, carrying its traffic."""
 
         def __init__(self, app: Celery) -> None:
             pass
 
         def announce(self, version: str) -> None:
-            versions.append(version)
+            traffic.announce(version)
+
+        def listen(self, on_version: Callable[[str], None]) -> None:
+            traffic.listen(on_version)
 
     monkeypatch.setattr(
         sys.modules[__name__],
@@ -138,7 +137,7 @@ def announced_versions(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         RecordingChannel,
         raising=False,
     )
-    return versions
+    return traffic
 
 
 def test_in_ecs_a_starting_worker_announces_its_version(
@@ -222,7 +221,7 @@ def test_in_ecs_a_starting_worker_with_no_version_announces_nothing(
 def test_in_ecs_a_starting_worker_announces_through_its_configured_channel(
     worker: FakeWorker,
     build_step: BuildStep,
-    announced_versions: list[str],
+    channel_traffic: ChannelTraffic,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
@@ -231,4 +230,21 @@ def test_in_ecs_a_starting_worker_announces_through_its_configured_channel(
 
     build_step()
 
-    assert announced_versions == [VERSION]
+    assert channel_traffic.announced == [VERSION]
+
+
+def test_in_ecs_a_worker_whose_channel_hears_another_version_stops_taking_jobs(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    channel_traffic: ChannelTraffic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
+    build_step()
+
+    channel_traffic.hear(OTHER_VERSION)
+
+    assert consumer.cancelled_queues == QUEUE_NAMES

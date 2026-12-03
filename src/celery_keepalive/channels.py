@@ -1,6 +1,8 @@
 """Channels workers announce their versions to each other through, for
 keepalive_version_channel."""
 
+from collections.abc import Callable
+
 from celery import Celery
 
 # The remote control command a worker broadcasts to announce its version.
@@ -19,3 +21,7 @@ class RemoteControlChannel:
             VERSION_ANNOUNCED,
             arguments={"version": version},
         )
+
+    def listen(self, on_version: Callable[[str], None]) -> None:
+        """Nothing yet: workers still hear versions through the
+        drain_on_another_version remote control command."""

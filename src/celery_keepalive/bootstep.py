@@ -4,6 +4,7 @@ import os
 import threading
 import urllib.request
 from collections.abc import Callable
+from collections.abc import Sequence
 from typing import Protocol
 
 import kombu
@@ -33,11 +34,37 @@ def worker_version(app: Celery) -> str | None:
     return settings(app).keepalive_version()
 
 
-class Worker(Protocol):
-    """The worker Celery builds the step with; the step reads its app config."""
+class TaskConsumer(Protocol):
+    """The consumer's kombu consumer; draining reads the queues it takes
+    jobs from."""
+
+    @property
+    def queues(self) -> Sequence[kombu.Queue]: ...
+
+
+class Consumer(Protocol):
+    """The worker's consumer, which takes jobs from the broker."""
 
     @property
     def app(self) -> Celery: ...
+
+    @property
+    def task_consumer(self) -> TaskConsumer: ...
+
+    def call_soon(self, callback: Callable[..., object], *args: object) -> object: ...
+
+    def cancel_task_queue(self, queue: str) -> None: ...
+
+
+class Worker(Protocol):
+    """The worker Celery builds the step with. The step reads its app config,
+    and drains its consumer."""
+
+    @property
+    def app(self) -> Celery: ...
+
+    @property
+    def consumer(self) -> Consumer: ...
 
 
 class KeepaliveStep(bootsteps.StartStopStep):
@@ -62,7 +89,14 @@ class KeepaliveStep(bootsteps.StartStopStep):
         version = configured.keepalive_version()
         if version is None:
             return
-        configured.keepalive_version_channel(worker.app).announce(version)
+        channel = configured.keepalive_version_channel(worker.app)
+        channel.announce(version)
+
+        def drain_on_another(heard_version: str) -> None:
+            if heard_version != version:
+                stop_taking_jobs(worker.consumer)
+
+        channel.listen(drain_on_another)
 
     def stop(self, worker: Worker) -> None:
         """Takes on no new jobs once the worker stops. Jobs still running,
@@ -153,20 +187,6 @@ class ProtectionReply(BaseModel):
             raise ProtectionFailed(f"{self.error.code}: {self.error.message}")
 
 
-class Consumer(Protocol):
-    """The worker's consumer, which takes jobs from the broker."""
-
-    @property
-    def app(self) -> Celery: ...
-
-    @property
-    def task_consumer(self) -> kombu.Consumer: ...
-
-    def call_soon(self, callback: Callable[..., object], *args: object) -> object: ...
-
-    def cancel_task_queue(self, queue: str) -> None: ...
-
-
 class ControlState(Protocol):
     """What Celery passes a remote control command about the worker."""
 
@@ -187,7 +207,11 @@ def drain_on_another_version(
     if version == own_version:
         return {"ok": "same version"}
 
-    consumer = state.consumer
+    stop_taking_jobs(state.consumer)
+    return {"ok": f"draining for version {version}"}
+
+
+def stop_taking_jobs(consumer: Consumer) -> None:
+    """Stops the consumer taking jobs from any of its queues."""
     for queue in consumer.task_consumer.queues:
         consumer.call_soon(consumer.cancel_task_queue, queue.name)
-    return {"ok": f"draining for version {version}"}

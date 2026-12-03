@@ -30,6 +30,8 @@ class VersionChannel(Protocol):
 
     def announce(self, version: str) -> None: ...
 
+    def listen(self, on_version: Callable[[str], None]) -> None: ...
+
 
 class Settings(BaseModel):
     """The keepalive_ settings, each within the limits it must keep to."""
