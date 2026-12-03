@@ -1,5 +1,6 @@
 """During a deployment, workers tell each other their versions so old ones drain."""
 
+import sys
 from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -28,6 +29,10 @@ OTHER_VERSION = "v2"
 
 # The queues the hearing worker consumes from.
 QUEUE_NAMES = ["celery", "reports"]
+
+# Where the config finds the recording channel, which the
+# announced_versions fixture puts in this module.
+CHANNEL_CLASS = "tests.test_draining.RecordingChannel"
 
 # The command workers broadcast to announce their version to each other.
 VERSION_ANNOUNCED = "keepalive_version_announced"
@@ -113,6 +118,29 @@ def remote_control(worker: FakeWorker) -> FakeRemoteControl:
     return control
 
 
+@pytest.fixture
+def announced_versions(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The versions announced through the channel CHANNEL_CLASS names."""
+    versions: list[str] = []
+
+    class RecordingChannel:
+        """Stands in for a project's own channel: records what it announces."""
+
+        def __init__(self, app: Celery) -> None:
+            pass
+
+        def announce(self, version: str) -> None:
+            versions.append(version)
+
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "RecordingChannel",
+        RecordingChannel,
+        raising=False,
+    )
+    return versions
+
+
 def test_in_ecs_a_starting_worker_announces_its_version(
     build_step: BuildStep,
     remote_control: FakeRemoteControl,
@@ -189,3 +217,18 @@ def test_in_ecs_a_starting_worker_with_no_version_announces_nothing(
     build_step()
 
     assert remote_control.broadcasts == []
+
+
+def test_in_ecs_a_starting_worker_announces_through_its_configured_channel(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    announced_versions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
+
+    build_step()
+
+    assert announced_versions == [VERSION]

@@ -15,6 +15,8 @@ from celery.signals import task_prerun
 from celery.utils.imports import symbol_by_name
 from celery.worker.control import control_command
 
+from celery_keepalive.channels import VERSION_ANNOUNCED
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROTECTION_MINUTES = 2
@@ -31,8 +33,8 @@ AGENT_TIMEOUT_SECONDS = 2
 # The function keepalive_version names unless it is set.
 DEFAULT_VERSION_FUNCTION = "celery_keepalive.versions.from_git_commit"
 
-# The remote control command a worker broadcasts to announce its version.
-VERSION_ANNOUNCED = "keepalive_version_announced"
+# The channel keepalive_version_channel names unless it is set.
+DEFAULT_VERSION_CHANNEL = "celery_keepalive.channels.RemoteControlChannel"
 
 
 def worker_version(app: Celery) -> str | None:
@@ -100,11 +102,13 @@ class KeepaliveStep(bootsteps.StartStopStep):
         task_prerun.connect(self._start_protecting)
         task_postrun.connect(self._stop_protecting)
         version = worker_version(worker.app)
-        if version is not None:
-            worker.app.control.broadcast(
-                VERSION_ANNOUNCED,
-                arguments={"version": version},
-            )
+        if version is None:
+            return
+        channel_class = worker.app.conf.get(
+            "keepalive_version_channel",
+            DEFAULT_VERSION_CHANNEL,
+        )
+        symbol_by_name(channel_class)(worker.app).announce(version)
 
     def stop(self, worker: Worker) -> None:
         """Takes on no new jobs once the worker stops. Jobs still running,
