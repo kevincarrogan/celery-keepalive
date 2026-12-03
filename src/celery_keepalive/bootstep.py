@@ -132,6 +132,12 @@ class KeepaliveStep(bootsteps.StartStopStep):
 
     def _stop_protecting(self, task_id: str, **kwargs: object) -> None:
         self._jobs_finished.pop(task_id).set()
+        logger.debug(
+            "celery-keepalive stopped renewing for job %s: the task's protection "
+            "runs out within %d minutes, unless another job renews it",
+            task_id,
+            self._protection_minutes,
+        )
 
     def _protect(self, task_id: str) -> None:
         """Asks the agent to protect the task for the job. If it fails, the
