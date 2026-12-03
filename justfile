@@ -28,6 +28,12 @@ test *args:
 test-e2e *args:
     uv run pytest e2e "$@"
 
+# Run the test suite with a coverage report
+[group('quality')]
+[positional-arguments]
+coverage *args:
+    uv run pytest --cov "$@"
+
 # Run every linter
 [group('quality')]
 [positional-arguments]
@@ -57,7 +63,7 @@ check: format-check lint typecheck test test-e2e
 # Remove caches and the local env
 [group('quality')]
 clean:
-    rm -rf .venv .mypy_cache .pytest_cache .ruff_cache dist
+    rm -rf .venv .mypy_cache .pytest_cache .ruff_cache dist .coverage
     find . -name __pycache__ -type d -prune -exec rm -rf {} +
 
 # Add Python dependencies
