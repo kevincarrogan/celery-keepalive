@@ -76,12 +76,20 @@ class KeepaliveStep(bootsteps.StartStopStep):
             return
         self._protection_url = f"{agent_uri}/task-protection/v1/state"
 
+        version = configured.keepalive_version()
+        logger.info(
+            "celery-keepalive enabled: protecting for %d minutes, renewing "
+            "every %g seconds, %s",
+            self._protection_minutes,
+            self._check_interval_seconds,
+            "with no version" if version is None else f"as version {version}",
+        )
+
         # Each running job's "finished" flag, by the task id Celery gives it.
         self._jobs_finished: dict[str, threading.Event] = {}
         task_prerun.connect(self._start_protecting)
         task_postrun.connect(self._stop_protecting)
 
-        version = configured.keepalive_version()
         if version is None:
             return
         self._channel = configured.keepalive_version_channel(worker.app)

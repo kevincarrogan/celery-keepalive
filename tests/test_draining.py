@@ -1,5 +1,6 @@
 """During a deployment, workers tell each other their versions so old ones drain."""
 
+import logging
 import sys
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -11,6 +12,8 @@ from celery import Celery
 from celery.app.control import Control
 from celery.worker.control import Panel
 
+from celery_keepalive.settings import DEFAULT_CHECK_INTERVAL_SECONDS
+from celery_keepalive.settings import DEFAULT_PROTECTION_MINUTES
 from tests.conftest import QUEUE_NAMES
 from tests.conftest import BuildStep
 from tests.conftest import FakeConsumer
@@ -24,6 +27,13 @@ CONFIGURED_VERSION = "release-42"
 
 # Where the config finds that function: release_from_image, below.
 VERSION_FUNCTION = "tests.test_draining.release_from_image"
+
+# What a worker with VERSION and the default settings logs as it starts.
+ENABLED_WITH_VERSION_MESSAGE = (
+    f"celery-keepalive enabled: protecting for {DEFAULT_PROTECTION_MINUTES} "
+    f"minutes, renewing every {DEFAULT_CHECK_INTERVAL_SECONDS} seconds, "
+    f"as version {VERSION}"
+)
 
 # A version other than VERSION, as a newer deployment's workers would have.
 OTHER_VERSION = "v2"
@@ -306,3 +316,18 @@ def test_in_ecs_once_its_worker_stops_a_worker_hearing_over_remote_control_no_lo
     handle_command(FakeControlState(consumer), version=OTHER_VERSION)
 
     assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_a_worker_with_a_version_says_so_as_it_starts(
+    build_step: BuildStep,
+    remote_control: FakeRemoteControl,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+
+    build_step()
+
+    assert caplog.messages == [ENABLED_WITH_VERSION_MESSAGE]
