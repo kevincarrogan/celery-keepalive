@@ -12,6 +12,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+import time_machine
 from celery import Celery
 from celery.app.control import Control
 from celery.worker.control import Panel
@@ -80,6 +81,17 @@ DRAIN_TIMEOUT_SECONDS = 5
 
 # Long enough for the worker to check several times.
 SEVERAL_CHECKS_SECONDS = CHECK_INTERVAL_SECONDS * 5
+
+# The default running versions, which asks the workers over remote control.
+REMOTE_CONTROL_VERSIONS_CLASS = (
+    "celery_keepalive.running_versions.RemoteControlVersions"
+)
+
+# When the worker starts, for tests that need to know it.
+WORKER_STARTED_AT = datetime(2026, 12, 3, 9, 30, tzinfo=UTC)
+
+# The remote control command that asks a worker its version.
+RUNNING_VERSION_REQUESTED = "keepalive_running_version"
 
 # The command workers broadcast to announce their version to each other.
 VERSION_ANNOUNCED = "keepalive_version_announced"
@@ -636,3 +648,25 @@ def test_in_ecs_a_worker_keeps_taking_jobs_when_its_drain_policy_says_no_to_the_
     time.sleep(SEVERAL_CHECKS_SECONDS)
 
     assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_a_worker_answers_a_request_for_its_running_version(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = REMOTE_CONTROL_VERSIONS_CLASS
+    with time_machine.travel(WORKER_STARTED_AT, tick=False):
+        build_step()
+    # Celery runs a remote control command by looking it up by name.
+    handle_command = Panel.data[RUNNING_VERSION_REQUESTED]
+
+    reply = handle_command(FakeControlState(consumer))
+
+    assert reply == {
+        "version": VERSION,
+        "started_at": WORKER_STARTED_AT.isoformat(),
+    }
