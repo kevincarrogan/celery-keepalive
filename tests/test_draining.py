@@ -2,9 +2,13 @@
 
 import logging
 import sys
+import time
 from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -13,6 +17,7 @@ from celery.app.control import Control
 from celery.worker.control import Panel
 
 from celery_keepalive.settings import DEFAULT_CHECK_INTERVAL_SECONDS
+from celery_keepalive.settings import DEFAULT_DRAIN_GRACE_PERIOD_SECONDS
 from celery_keepalive.settings import DEFAULT_PROTECTION_MINUTES
 from tests.conftest import QUEUE_NAMES
 from tests.conftest import BuildStep
@@ -56,6 +61,19 @@ CHANNEL_CLASS = "tests.test_draining.RecordingChannel"
 
 # Where the config finds a drain policy that never drains: NeverDrain, below.
 NEVER_DRAIN_POLICY = "tests.test_draining.NeverDrain"
+
+# Where the config finds the fake running versions, which the
+# versions_running fixture puts in this module.
+RUNNING_VERSIONS_CLASS = "tests.test_draining.FakeRunningVersions"
+
+# The default grace period, which a newer version must run for.
+GRACE_PERIOD = timedelta(seconds=DEFAULT_DRAIN_GRACE_PERIOD_SECONDS)
+
+# Short, so the worker checks several times in a fraction of a second.
+CHECK_INTERVAL_SECONDS = 0.05
+
+# How long the test waits for the worker to drain.
+DRAIN_TIMEOUT_SECONDS = 5
 
 # The command workers broadcast to announce their version to each other.
 VERSION_ANNOUNCED = "keepalive_version_announced"
@@ -183,6 +201,47 @@ def channel_traffic(monkeypatch: pytest.MonkeyPatch) -> ChannelTraffic:
         raising=False,
     )
     return traffic
+
+
+class VersionsRunning:
+    """What the fake running versions says is running, as a test sets it."""
+
+    def __init__(self) -> None:
+        self._running: dict[str, datetime] = {}
+
+    @property
+    def running(self) -> dict[str, datetime]:
+        return dict(self._running)
+
+    def start(self, version: str, started_at: datetime) -> None:
+        """Plays a worker on the version starting at started_at."""
+        self._running[version] = started_at
+
+
+@pytest.fixture
+def versions_running(monkeypatch: pytest.MonkeyPatch) -> VersionsRunning:
+    """The versions the class RUNNING_VERSIONS_CLASS names says are running."""
+    versions = VersionsRunning()
+
+    class FakeRunningVersions:
+        """Stands in for a project's own running versions."""
+
+        def __init__(self, app: Celery) -> None:
+            pass
+
+        def report(self, version: str, started_at: datetime) -> None:
+            pass
+
+        def running(self) -> Mapping[str, datetime]:
+            return versions.running
+
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "FakeRunningVersions",
+        FakeRunningVersions,
+        raising=False,
+    )
+    return versions
 
 
 def test_in_ecs_a_starting_worker_announces_its_version(
@@ -449,3 +508,28 @@ def test_in_ecs_a_worker_whose_drain_policy_says_no_keeps_taking_jobs(
     channel_traffic.hear(OTHER_VERSION)
 
     assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_a_worker_stops_taking_jobs_once_a_newer_version_has_run_for_the_grace_period(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    versions_running.start(VERSION, newer_started_at - GRACE_PERIOD)
+    versions_running.start(OTHER_VERSION, newer_started_at)
+
+    build_step()
+    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
+    while consumer.cancelled_queues != QUEUE_NAMES:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(CHECK_INTERVAL_SECONDS)
+
+    assert consumer.cancelled_queues == QUEUE_NAMES

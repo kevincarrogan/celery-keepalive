@@ -1,14 +1,18 @@
 """Stopping old workers taking new jobs once a newer version has started."""
 
 import logging
+import threading
 from collections.abc import Callable
 from collections.abc import Sequence
+from datetime import datetime
+from datetime import timedelta
 from typing import Protocol
 
 import kombu
 from celery import Celery
 
 from celery_keepalive.channels import VersionChannel
+from celery_keepalive.running_versions import RunningVersions
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +73,72 @@ class Drainer(Protocol):
     def drain(self, heard_version: str, version: str) -> None: ...
 
 
+class Clock(Protocol):
+    """The time now, as datetime.now(UTC) gives it."""
+
+    def __call__(self) -> datetime: ...
+
+
 class Draining:
+    """Reports the worker's version, then checks every check interval which
+    versions are running. Drains the worker once a newer version has run for
+    the grace period, if the drain policy agrees."""
+
+    def __init__(
+        self,
+        version: str,
+        started_at: datetime,
+        running_versions: RunningVersions,
+        policy: DrainPolicy,
+        drainer: Drainer,
+        check_interval_seconds: float,
+        grace_period: timedelta,
+        clock: Clock,
+    ) -> None:
+        self._version = version
+        self._started_at = started_at
+        self._running_versions = running_versions
+        self._policy = policy
+        self._drainer = drainer
+        self._check_interval_seconds = check_interval_seconds
+        self._grace_period = grace_period
+        self._clock = clock
+        # Set once the worker stops, to end the checks.
+        self._stopped = threading.Event()
+
+    def start(self) -> None:
+        """Reports this worker's version, and starts checking for newer
+        ones."""
+        self._running_versions.report(self._version, self._started_at)
+        threading.Thread(target=self._check_until_stopped, daemon=True).start()
+
+    def stop(self) -> None:
+        """Stops checking: the worker is stopping."""
+        self._stopped.set()
+
+    def _check_until_stopped(self) -> None:
+        while not self._stopped.wait(self._check_interval_seconds):
+            self._check()
+
+    def _check(self) -> None:
+        running = self._running_versions.running()
+        own_started_at = running.get(self._version, self._started_at)
+        newest_version, newest_started_at = max(
+            running.items(),
+            key=lambda version_started: version_started[1],
+        )
+
+        if newest_started_at <= own_started_at:
+            return
+        if self._clock() - newest_started_at < self._grace_period:
+            return
+        if not self._policy.should_drain(newest_version, self._version):
+            return
+
+        self._drainer.drain(newest_version, self._version)
+
+
+class ChannelDraining:
     """Announces the worker's version, and drains the worker when its drain
     policy says a version it hears means it should."""
 

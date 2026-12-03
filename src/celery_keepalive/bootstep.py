@@ -1,5 +1,8 @@
 import logging
 import os
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 from typing import Protocol
 
 from celery import Celery
@@ -9,6 +12,7 @@ from celery.signals import task_prerun
 
 from celery_keepalive.agent import DryRunAgent
 from celery_keepalive.agent import EcsAgent
+from celery_keepalive.draining import ChannelDraining
 from celery_keepalive.draining import Consumer
 from celery_keepalive.draining import Draining
 from celery_keepalive.draining import DryRunDrainer
@@ -36,7 +40,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
     def __init__(self, worker: Worker, **kwargs: object) -> None:
         configured = settings(worker.app)
         # Draining, once the worker has a version to drain by.
-        self._draining: Draining | None = None
+        self._draining: Draining | ChannelDraining | None = None
         protection_minutes = configured.keepalive_protection_minutes
         check_interval_seconds = configured.keepalive_check_interval
 
@@ -68,12 +72,25 @@ class KeepaliveStep(bootsteps.StartStopStep):
         drainer = (
             DryRunDrainer() if configured.keepalive_dry_run else WorkerDrainer(worker)
         )
-        self._draining = Draining(
-            version,
-            configured.keepalive_version_channel(worker.app),
-            configured.keepalive_drain_policy(worker.app),
-            drainer,
-        )
+        policy = configured.keepalive_drain_policy(worker.app)
+        if configured.keepalive_running_versions is None:
+            self._draining = ChannelDraining(
+                version,
+                configured.keepalive_version_channel(worker.app),
+                policy,
+                drainer,
+            )
+        else:
+            self._draining = Draining(
+                version,
+                datetime.now(UTC),
+                configured.keepalive_running_versions(worker.app),
+                policy,
+                drainer,
+                check_interval_seconds,
+                timedelta(seconds=configured.keepalive_drain_grace_period),
+                lambda: datetime.now(UTC),
+            )
         self._draining.start()
 
     def stop(self, worker: Worker) -> None:
