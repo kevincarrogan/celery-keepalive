@@ -73,6 +73,31 @@ class TestKeepsOneVersion(RunningVersionsContract):
         return lambda: KeepsOneVersion(store)
 """
 
+# A class that says a version is running before any worker reports one, and
+# its contract tests.
+INVENTS_A_VERSION = """
+from datetime import UTC
+from datetime import datetime
+
+
+class InventsAVersion:
+    def __init__(self, store):
+        self._store = store
+
+    def report(self, version, started_at):
+        self._store[version] = started_at
+
+    def running(self):
+        return {"v0": datetime(2026, 1, 1, tzinfo=UTC), **self._store}
+
+
+class TestInventsAVersion(RunningVersionsContract):
+    @pytest.fixture
+    def make_running_versions(self):
+        store = {}
+        return lambda: InventsAVersion(store)
+"""
+
 
 def test_a_class_whose_running_ignores_reports_fails_the_contract(
     pytester: pytest.Pytester,
@@ -104,4 +129,15 @@ def test_a_class_that_keeps_only_one_version_fails_the_contract(
     run = pytester.inline_run()
 
     report = run.matchreport("test_every_reported_version_is_running")
+    assert report.outcome == "failed"
+
+
+def test_a_class_that_invents_a_version_fails_the_contract(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makepyfile(CONTRACT_TEST_IMPORTS + INVENTS_A_VERSION)
+
+    run = pytester.inline_run()
+
+    report = run.matchreport("test_nothing_is_running_before_a_worker_reports")
     assert report.outcome == "failed"

@@ -70,3 +70,13 @@ class RunningVersionsContract:
             VERSION: STARTED_AT,
             NEWER_VERSION: LATER_STARTED_AT,
         }
+
+    def test_nothing_is_running_before_a_worker_reports(
+        self,
+        make_running_versions: MakeRunningVersions,
+    ) -> None:
+        worker = make_running_versions()
+
+        running = worker.running()
+
+        assert running == {}
