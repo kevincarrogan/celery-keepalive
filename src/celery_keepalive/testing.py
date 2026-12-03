@@ -6,6 +6,7 @@ make_running_versions fixture: see the README.
 
 from datetime import UTC
 from datetime import datetime
+from datetime import timedelta
 from typing import Protocol
 
 from celery_keepalive.running_versions import RunningVersions
@@ -15,6 +16,9 @@ VERSION = "v1"
 
 # When that worker started.
 STARTED_AT = datetime(2026, 12, 3, 9, 30, tzinfo=UTC)
+
+# When a later worker on the same version started.
+LATER_STARTED_AT = STARTED_AT + timedelta(minutes=5)
 
 
 class MakeRunningVersions(Protocol):
@@ -36,3 +40,15 @@ class RunningVersionsContract:
         worker.report(VERSION, STARTED_AT)
 
         assert worker.running() == {VERSION: STARTED_AT}
+
+    def test_the_earliest_start_of_a_version_is_running(
+        self,
+        make_running_versions: MakeRunningVersions,
+    ) -> None:
+        earlier_worker = make_running_versions()
+        later_worker = make_running_versions()
+
+        earlier_worker.report(VERSION, STARTED_AT)
+        later_worker.report(VERSION, LATER_STARTED_AT)
+
+        assert later_worker.running() == {VERSION: STARTED_AT}
