@@ -13,6 +13,24 @@ dependencies = [
     "celery>=5.7.0",
     "pydantic>=2.14.4",
 ]
+keywords = ["celery", "ecs", "aws", "scale-in", "task-protection", "deployment"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: Celery",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Distributed Computing",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/kevincarrogan/celery-keepalive"
+Changelog = "https://github.com/kevincarrogan/celery-keepalive/blob/main/CHANGELOG.md"
+Issues = "https://github.com/kevincarrogan/celery-keepalive/issues"
 
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]
