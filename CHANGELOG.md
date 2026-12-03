@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to celery-keepalive are recorded here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `KeepaliveStep`, a Celery bootstep that protects the worker's ECS task from
+  scale-in while it runs a job, renewing the protection until the job
+  finishes.
+- Draining during deployments: a starting worker announces its version, and
+  workers on another version stop taking new jobs.
+- Settings: `keepalive_protection_minutes`, `keepalive_check_interval`,
+  `keepalive_version` and `keepalive_version_channel`. A worker with a setting
+  outside its limits refuses to start.
+- `VersionChannel`, the contract for a channel of your own, such as one for
+  brokers without remote control.
+- Logging of start-up, draining and failed protections, with each protection
+  and each job's end at debug.
