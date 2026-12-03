@@ -38,6 +38,8 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# pytester runs pytest on test files a test writes, to test the contract tests.
+addopts = ["-p", "pytester"]
 
 [tool.ruff]
 target-version = "py312"
