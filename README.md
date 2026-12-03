@@ -188,6 +188,9 @@ just setup
 just check
 ```
 
+`just check` includes the end-to-end tests, which run a Docker Compose stack,
+so it needs Docker running. `just test` runs only the unit tests, without it.
+
 ## License
 
 [MIT](LICENSE)
