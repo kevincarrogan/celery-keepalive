@@ -16,8 +16,8 @@ NEW_VERSION = "v2"
 
 # What the old worker logs once the new version has run for the grace period.
 DRAINING_MESSAGE = (
-    f"celery-keepalive draining: heard version {NEW_VERSION}, and this worker "
-    f"is version {OLD_VERSION}"
+    f"celery-keepalive draining: newer version {NEW_VERSION} has run for the "
+    f"grace period, and this worker is version {OLD_VERSION}"
 )
 
 # Long enough to still be running when the new version is deployed.

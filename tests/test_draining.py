@@ -46,15 +46,17 @@ OTHER_VERSION = "v2"
 
 # What a worker with VERSION logs when it drains for OTHER_VERSION.
 DRAINING_MESSAGE = (
-    f"celery-keepalive draining: heard version {OTHER_VERSION}, and this "
-    f"worker is version {VERSION}, so it takes no new jobs"
+    f"celery-keepalive draining: newer version {OTHER_VERSION} has run for the "
+    f"grace period, and this worker is version {VERSION}, so it takes no new "
+    "jobs"
 )
 
 # What a worker with VERSION logs in dry run, where it would drain for
 # OTHER_VERSION.
 WOULD_DRAIN_MESSAGE = (
-    f"celery-keepalive would drain: heard version {OTHER_VERSION}, and this "
-    f"worker is version {VERSION}, so it would take no new jobs"
+    f"celery-keepalive would drain: newer version {OTHER_VERSION} has run for "
+    f"the grace period, and this worker is version {VERSION}, so it would take "
+    "no new jobs"
 )
 
 # Where the config finds a drain policy that never drains: NeverDrain, below.

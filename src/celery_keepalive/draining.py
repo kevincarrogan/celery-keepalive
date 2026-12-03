@@ -163,8 +163,8 @@ class WorkerDrainer:
     def drain(self, newest_version: str, version: str) -> None:
         """Lets running jobs finish, and takes no new ones."""
         logger.info(
-            "celery-keepalive draining: heard version %s, and this worker is "
-            "version %s, so it takes no new jobs",
+            "celery-keepalive draining: newer version %s has run for the grace "
+            "period, and this worker is version %s, so it takes no new jobs",
             newest_version,
             version,
         )
@@ -181,8 +181,9 @@ class DryRunDrainer:
     def drain(self, newest_version: str, version: str) -> None:
         """Leaves the worker taking jobs."""
         logger.info(
-            "celery-keepalive would drain: heard version %s, and this worker "
-            "is version %s, so it would take no new jobs",
+            "celery-keepalive would drain: newer version %s has run for the "
+            "grace period, and this worker is version %s, so it would take no "
+            "new jobs",
             newest_version,
             version,
         )
