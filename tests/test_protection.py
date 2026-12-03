@@ -1,5 +1,6 @@
 """In ECS, the step keeps the task protected while each job runs."""
 
+import logging
 import time
 
 import pytest
@@ -17,6 +18,12 @@ from tests.conftest import FakeWorker
 JOB_ID = "job"
 FIRST_JOB_ID = "first-job"
 SECOND_JOB_ID = "second-job"
+
+# What the step logs, at debug, once it has protected the task for JOB_ID.
+PROTECTED_MESSAGE = (
+    f"celery-keepalive protected the task for {DEFAULT_PROTECTION_MINUTES} "
+    f"minutes, for job {JOB_ID}"
+)
 
 # Any period other than the default, so the test shows the setting is used.
 CONFIGURED_PROTECTION_MINUTES = DEFAULT_PROTECTION_MINUTES + 3
@@ -171,3 +178,24 @@ def test_in_ecs_once_its_worker_stops_the_step_protects_no_new_jobs(
     task_postrun.send(sender=None, task_id=JOB_ID)
 
     assert httpserver.log == []
+
+
+def test_in_ecs_each_protection_logs_at_debug_which_job_it_is_for(
+    build_step: BuildStep,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    build_step()
+    caplog.set_level(logging.DEBUG)
+
+    task_prerun.send(sender=None, task_id=JOB_ID)
+    task_postrun.send(sender=None, task_id=JOB_ID)
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.DEBUG
+    ] == [PROTECTED_MESSAGE]

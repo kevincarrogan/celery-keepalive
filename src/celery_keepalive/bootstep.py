@@ -116,30 +116,36 @@ class KeepaliveStep(bootsteps.StartStopStep):
             self._channel.close()
 
     def _start_protecting(self, task_id: str, **kwargs: object) -> None:
-        self._protect()
+        self._protect(task_id)
 
         job_finished = threading.Event()
         self._jobs_finished[task_id] = job_finished
         threading.Thread(
             target=self._renew_until,
-            args=(job_finished,),
+            args=(task_id, job_finished),
             daemon=True,
         ).start()
 
-    def _renew_until(self, job_finished: threading.Event) -> None:
+    def _renew_until(self, task_id: str, job_finished: threading.Event) -> None:
         while not job_finished.wait(self._check_interval_seconds):
-            self._protect()
+            self._protect(task_id)
 
     def _stop_protecting(self, task_id: str, **kwargs: object) -> None:
         self._jobs_finished.pop(task_id).set()
 
-    def _protect(self) -> None:
-        """Asks the agent to protect the task. If it fails, the job runs
-        regardless and the next check tries again."""
+    def _protect(self, task_id: str) -> None:
+        """Asks the agent to protect the task for the job. If it fails, the
+        job runs regardless and the next check tries again."""
         try:
             self._send_protection()
         except (OSError, ProtectionFailed) as error:
             logger.warning("celery-keepalive could not protect the task: %s", error)
+            return
+        logger.debug(
+            "celery-keepalive protected the task for %d minutes, for job %s",
+            self._protection_minutes,
+            task_id,
+        )
 
     def _send_protection(self) -> None:
         body = {
