@@ -20,6 +20,9 @@ STARTED_AT = datetime(2026, 12, 3, 9, 30, tzinfo=UTC)
 # When a later worker on the same version started.
 LATER_STARTED_AT = STARTED_AT + timedelta(minutes=5)
 
+# A newer version, which a worker started after VERSION.
+NEWER_VERSION = "v2"
+
 
 class MakeRunningVersions(Protocol):
     """Builds the running versions for one worker as it starts. Every call
@@ -52,3 +55,18 @@ class RunningVersionsContract:
         later_worker.report(VERSION, LATER_STARTED_AT)
 
         assert later_worker.running() == {VERSION: STARTED_AT}
+
+    def test_every_reported_version_is_running(
+        self,
+        make_running_versions: MakeRunningVersions,
+    ) -> None:
+        worker = make_running_versions()
+        newer_worker = make_running_versions()
+
+        worker.report(VERSION, STARTED_AT)
+        newer_worker.report(NEWER_VERSION, LATER_STARTED_AT)
+
+        assert worker.running() == {
+            VERSION: STARTED_AT,
+            NEWER_VERSION: LATER_STARTED_AT,
+        }
