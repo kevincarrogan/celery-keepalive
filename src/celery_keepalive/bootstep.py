@@ -1,43 +1,19 @@
 import logging
 import os
-from collections.abc import Callable
-from collections.abc import Sequence
 from typing import Protocol
 
-import kombu
 from celery import Celery
 from celery import bootsteps
 from celery.signals import task_postrun
 from celery.signals import task_prerun
 
 from celery_keepalive.agent import EcsAgent
+from celery_keepalive.draining import Consumer
+from celery_keepalive.draining import Draining
 from celery_keepalive.renewals import JobRenewals
-from celery_keepalive.settings import VersionChannel
 from celery_keepalive.settings import settings
 
 logger = logging.getLogger(__name__)
-
-
-class TaskConsumer(Protocol):
-    """The consumer's kombu consumer; draining reads the queues it takes
-    jobs from."""
-
-    @property
-    def queues(self) -> Sequence[kombu.Queue]: ...
-
-
-class Consumer(Protocol):
-    """The worker's consumer, which takes jobs from the broker."""
-
-    @property
-    def app(self) -> Celery: ...
-
-    @property
-    def task_consumer(self) -> TaskConsumer: ...
-
-    def call_soon(self, callback: Callable[..., object], *args: object) -> object: ...
-
-    def cancel_task_queue(self, queue: str) -> None: ...
 
 
 class Worker(Protocol):
@@ -56,8 +32,8 @@ class KeepaliveStep(bootsteps.StartStopStep):
 
     def __init__(self, worker: Worker, **kwargs: object) -> None:
         configured = settings(worker.app)
-        # The channel the worker hears versions through, once it listens.
-        self._channel: VersionChannel | None = None
+        # Draining, once the worker has a version to drain by.
+        self._draining: Draining | None = None
         protection_minutes = configured.keepalive_protection_minutes
         check_interval_seconds = configured.keepalive_check_interval
 
@@ -85,37 +61,23 @@ class KeepaliveStep(bootsteps.StartStopStep):
 
         if version is None:
             return
-        self._channel = configured.keepalive_version_channel(worker.app)
-        self._channel.announce(version)
-
-        def drain_on_another(heard_version: str) -> None:
-            if heard_version != version:
-                logger.info(
-                    "celery-keepalive draining: heard version %s, and this "
-                    "worker is version %s, so it takes no new jobs",
-                    heard_version,
-                    version,
-                )
-                stop_taking_jobs(worker.consumer)
-
-        self._channel.listen(drain_on_another)
+        self._draining = Draining(
+            version,
+            configured.keepalive_version_channel(worker.app),
+            worker,
+        )
+        self._draining.start()
 
     def stop(self, worker: Worker) -> None:
         """Takes on no new jobs once the worker stops, and stops hearing
         versions. Jobs still running, as in a warm shutdown, keep renewing
         until they finish."""
         task_prerun.disconnect(self._start_protecting)
-        if self._channel is not None:
-            self._channel.close()
+        if self._draining is not None:
+            self._draining.stop()
 
     def _start_protecting(self, task_id: str, **kwargs: object) -> None:
         self._renewals.start(task_id)
 
     def _stop_protecting(self, task_id: str, **kwargs: object) -> None:
         self._renewals.finish(task_id)
-
-
-def stop_taking_jobs(consumer: Consumer) -> None:
-    """Stops the consumer taking jobs from any of its queues."""
-    for queue in consumer.task_consumer.queues:
-        consumer.call_soon(consumer.cancel_task_queue, queue.name)
