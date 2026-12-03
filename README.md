@@ -205,7 +205,7 @@ app.conf.keepalive_protection_minutes = 2
 | ------------------------------ | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `keepalive_check_interval`     | `30`                                                      | Seconds between renewals of a running job's protection, and between checks for a newer version. |
 | `keepalive_drain_grace_period` | `90`                                                      | Seconds a newer version must run before older workers drain.                                    |
-| `keepalive_drain_policy`       | `celery_keepalive.draining.DrainForNewest`                | The class that decides whether the newest running version means a drain.                        |
+| `keepalive_drain_policy`       | `celery_keepalive.draining.AlwaysDrain`                   | The class that decides whether the newest running version means a drain.                        |
 | `keepalive_dry_run`            | `False`                                                   | Log what the worker would protect and drain, without doing either.                              |
 | `keepalive_protection_minutes` | `2`                                                       | How long each protection lasts, and so how long an idle task stays protected.                   |
 | `keepalive_running_versions`   | `celery_keepalive.running_versions.RemoteControlVersions` | The class workers find out which versions are running through.                                  |
