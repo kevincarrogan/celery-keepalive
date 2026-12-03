@@ -117,10 +117,14 @@ class Draining:
         self._stopped.set()
 
     def _check_until_stopped(self) -> None:
+        """Once drained, the worker has nothing more to check for."""
         while not self._stopped.wait(self._check_interval_seconds):
-            self._check()
+            if self._drain_if_newer():
+                return
 
-    def _check(self) -> None:
+    def _drain_if_newer(self) -> bool:
+        """Drains the worker if a newer version has run for the grace period
+        and the drain policy agrees, and says whether it did."""
         running = self._running_versions.running()
         own_started_at = running.get(self._version, self._started_at)
         newest_version, newest_started_at = max(
@@ -129,13 +133,14 @@ class Draining:
         )
 
         if newest_started_at <= own_started_at:
-            return
+            return False
         if self._clock() - newest_started_at < self._grace_period:
-            return
+            return False
         if not self._policy.should_drain(newest_version, self._version):
-            return
+            return False
 
         self._drainer.drain(newest_version, self._version)
+        return True
 
 
 class ChannelDraining:

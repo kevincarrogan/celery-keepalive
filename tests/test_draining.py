@@ -557,3 +557,24 @@ def test_in_ecs_a_worker_keeps_taking_jobs_while_a_newer_version_has_run_for_les
     time.sleep(SEVERAL_CHECKS_SECONDS)
 
     assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_once_drained_a_worker_drains_no_more(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    versions_running.start(VERSION, newer_started_at - GRACE_PERIOD)
+    versions_running.start(OTHER_VERSION, newer_started_at)
+
+    build_step()
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+
+    assert consumer.cancelled_queues == QUEUE_NAMES
