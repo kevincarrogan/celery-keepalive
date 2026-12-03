@@ -37,8 +37,9 @@ uv add celery-keepalive
 - Python 3.12 or later
 - Celery workers running as ECS tasks, on Fargate or EC2
 - A task IAM role that allows `ecs:UpdateTaskProtection`
-- For [draining during deployments](#deployments), a broker that supports
-  Celery's remote control, such as Redis or RabbitMQ. Amazon SQS doesn't.
+- For [draining during deployments](#deployments) with the default channel, a
+  broker that supports Celery's remote control, such as Redis or RabbitMQ.
+  Amazon SQS doesn't, but you can [use another channel](#using-another-channel).
 
 ## Usage
 
@@ -77,14 +78,61 @@ finishes the ones it has. Its protection then runs out, and ECS replaces it.
 Whichever version started most recently wins, so a rollback works the same
 way.
 
-A worker's version comes from `keepalive_version`, which defaults to the
-`GIT_COMMIT` environment variable. A worker with no version neither announces
-itself nor drains.
+A worker's version comes from the `GIT_COMMIT` environment variable by
+default. A worker with no version neither announces itself nor drains.
+
+To work the version out another way, such as from a file baked into the
+image, write a function that returns it, or `None` for no version, and give
+its dotted path in `keepalive_version`:
+
+```python
+def release_from_image() -> str | None:
+    """Called once per worker, as it starts."""
+```
+
+```python
+app.conf.keepalive_version = "myproject.versions.release_from_image"
+```
 
 One catch: if a release's new workers start, announce themselves and then
 crash, the old workers have already stopped taking jobs. Jobs wait on the
 queue, and nothing is lost, until ECS rolls the deployment back or you deploy
 again.
+
+#### Using another channel
+
+Workers announce and hear versions through a channel class. The default,
+`celery_keepalive.channels.RemoteControlChannel`, uses Celery's remote
+control. To use something else, such as a record in SSM Parameter Store that
+workers poll, write a class with these methods and give its dotted path in
+`keepalive_version_channel`:
+
+```python
+from collections.abc import Callable
+
+from celery import Celery
+
+
+class MyVersionChannel:
+    def __init__(self, app: Celery) -> None:
+        """Called once per worker, as it starts."""
+
+    def announce(self, version: str) -> None:
+        """Tell the other workers this worker's version."""
+
+    def listen(self, on_version: Callable[[str], None]) -> None:
+        """Call on_version with every version heard from now on."""
+
+    def close(self) -> None:
+        """Stop listening: the worker is stopping."""
+```
+
+```python
+app.conf.keepalive_version_channel = "myproject.channels.MyVersionChannel"
+```
+
+The channel only carries versions. celery-keepalive decides whether a version
+it hears means this worker should drain, and stops it taking new jobs.
 
 ## Configuration
 
@@ -95,11 +143,12 @@ app.conf.keepalive_check_interval = 30  # seconds
 app.conf.keepalive_protection_minutes = 2
 ```
 
-| Setting                        | Default                               | What it does                                                                  |
-| ------------------------------ | ------------------------------------- | ----------------------------------------------------------------------------- |
-| `keepalive_check_interval`     | `30`                                  | Seconds between renewals of a running job's protection.                       |
-| `keepalive_protection_minutes` | `2`                                   | How long each protection lasts, and so how long an idle task stays protected. |
-| `keepalive_version`            | the `GIT_COMMIT` environment variable | The worker's version, which it announces when it starts.                      |
+| Setting                        | Default                                          | What it does                                                                  |
+| ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `keepalive_check_interval`     | `30`                                             | Seconds between renewals of a running job's protection.                       |
+| `keepalive_protection_minutes` | `2`                                              | How long each protection lasts, and so how long an idle task stays protected. |
+| `keepalive_version`            | `celery_keepalive.versions.from_git_commit`      | The function that returns the worker's version, which it announces on start.  |
+| `keepalive_version_channel`    | `celery_keepalive.channels.RemoteControlChannel` | The class workers announce and hear versions through.                         |
 
 `keepalive_protection_minutes` must be a whole number from 1 to 2880 (48
 hours), which are ECS's limits, and `keepalive_check_interval` must be shorter
