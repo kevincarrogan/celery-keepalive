@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+### Added
+
+- Dry run, with `keepalive_dry_run`: the worker protects nothing and drains
+  nothing, and logs what it would have done, for trying celery-keepalive out
+  in an application you already run.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
@@ -24,5 +32,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Logging of start-up, draining and failed protections, with each protection
   and each job's end at debug.
 
-[Unreleased]: https://github.com/kevincarrogan/celery-keepalive/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kevincarrogan/celery-keepalive/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kevincarrogan/celery-keepalive/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kevincarrogan/celery-keepalive/releases/tag/v0.1.0
