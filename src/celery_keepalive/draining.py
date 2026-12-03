@@ -71,14 +71,22 @@ class Draining:
     def _on_version(self, heard_version: str) -> None:
         if heard_version == self._version:
             return
+
+        if self._dry_run:
+            logger.info(
+                "celery-keepalive would drain: heard version %s, and this "
+                "worker is version %s, so it would take no new jobs",
+                heard_version,
+                self._version,
+            )
+            return
+
         logger.info(
             "celery-keepalive draining: heard version %s, and this worker is "
             "version %s, so it takes no new jobs",
             heard_version,
             self._version,
         )
-        if self._dry_run:
-            return
         stop_taking_jobs(self._worker.consumer)
 
 
