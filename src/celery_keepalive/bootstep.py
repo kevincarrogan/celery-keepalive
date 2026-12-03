@@ -1,8 +1,6 @@
-import json
 import logging
 import os
 import threading
-import urllib.request
 from collections.abc import Callable
 from collections.abc import Sequence
 from typing import Protocol
@@ -12,19 +10,13 @@ from celery import Celery
 from celery import bootsteps
 from celery.signals import task_postrun
 from celery.signals import task_prerun
-from pydantic import BaseModel
-from pydantic import ConfigDict
-from pydantic import ValidationError
-from pydantic.alias_generators import to_pascal
 
+from celery_keepalive.agent import EcsAgent
+from celery_keepalive.agent import ProtectionFailed
 from celery_keepalive.settings import VersionChannel
 from celery_keepalive.settings import settings
 
 logger = logging.getLogger(__name__)
-
-# How long a call to the agent may take before the step gives up on it, so an
-# agent that never answers can't hold up a job.
-AGENT_TIMEOUT_SECONDS = 2
 
 
 class TaskConsumer(Protocol):
@@ -74,7 +66,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
         if agent_uri is None:
             logger.info("celery-keepalive disabled: ECS_AGENT_URI is not set")
             return
-        self._protection_url = f"{agent_uri}/task-protection/v1/state"
+        self._agent = EcsAgent(agent_uri, self._protection_minutes)
 
         version = configured.keepalive_version()
         logger.info(
@@ -143,8 +135,8 @@ class KeepaliveStep(bootsteps.StartStopStep):
         """Asks the agent to protect the task for the job. If it fails, the
         job runs regardless and the next check tries again."""
         try:
-            self._send_protection()
-        except (OSError, ProtectionFailed) as error:
+            self._agent.protect()
+        except ProtectionFailed as error:
             logger.warning(
                 "celery-keepalive could not protect the task for job %s: %s",
                 task_id,
@@ -156,63 +148,6 @@ class KeepaliveStep(bootsteps.StartStopStep):
             self._protection_minutes,
             task_id,
         )
-
-    def _send_protection(self) -> None:
-        body = {
-            "ProtectionEnabled": True,
-            "ExpiresInMinutes": self._protection_minutes,
-        }
-        request = urllib.request.Request(
-            self._protection_url,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-            method="PUT",
-        )
-
-        with urllib.request.urlopen(request, timeout=AGENT_TIMEOUT_SECONDS) as response:
-            reply_json = response.read()
-
-        try:
-            reply = ProtectionReply.model_validate_json(reply_json)
-        except ValidationError as error:
-            raise ProtectionFailed("the agent's reply was not understood") from error
-        reply.raise_for_reported_problem()
-
-
-class ProtectionFailed(Exception):
-    """The agent answered, but not to say the task is protected."""
-
-
-class AgentFailure(BaseModel):
-    """ECS refused to protect the task, as the agent reports it."""
-
-    model_config = ConfigDict(alias_generator=to_pascal)
-
-    reason: str
-    detail: str
-
-
-class AgentError(BaseModel):
-    """The agent couldn't ask ECS to protect the task, as it reports it."""
-
-    model_config = ConfigDict(alias_generator=to_pascal)
-
-    code: str
-    message: str
-
-
-class ProtectionReply(BaseModel):
-    """The agent's reply to a request to protect the task."""
-
-    failure: AgentFailure | None = None
-    error: AgentError | None = None
-
-    def raise_for_reported_problem(self) -> None:
-        """The agent reports a problem as a "failure" or an "error"."""
-        if self.failure is not None:
-            raise ProtectionFailed(f"{self.failure.reason}: {self.failure.detail}")
-        if self.error is not None:
-            raise ProtectionFailed(f"{self.error.code}: {self.error.message}")
 
 
 def stop_taking_jobs(consumer: Consumer) -> None:
