@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- A worker with an unknown `keepalive_` setting, such as a typo, refuses to
+  start, with an error naming it.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

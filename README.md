@@ -184,9 +184,10 @@ app.conf.keepalive_protection_minutes = 2
 
 `keepalive_protection_minutes` must be a whole number from 1 to 2880 (48
 hours), which are ECS's limits, and `keepalive_check_interval` must be shorter
-than it. A worker with a setting outside these limits refuses to start, with
-an error naming the setting. It checks them outside ECS too, so a bad value
-shows up in local development before it reaches a deployment.
+than it. A worker with a setting outside these limits, or with a `keepalive_`
+setting it doesn't know, such as a typo, refuses to start, with an error
+naming the setting. It checks them outside ECS too, so a bad value shows up in
+local development before it reaches a deployment.
 
 ## Recommended Celery settings
 

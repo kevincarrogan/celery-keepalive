@@ -24,11 +24,15 @@ MAX_PROTECTION_MINUTES = 2880
 
 DEFAULT_CHECK_INTERVAL_SECONDS = 30
 
+# What every celery-keepalive setting's name starts with.
+SETTING_PREFIX = "keepalive_"
+
 
 class Settings(BaseModel):
-    """The keepalive_ settings, each within the limits it must keep to."""
+    """The keepalive_ settings, each within the limits it must keep to. Any
+    other keepalive_ setting is a mistake, such as a typo."""
 
-    model_config = ConfigDict(frozen=True, validate_default=True)
+    model_config = ConfigDict(frozen=True, validate_default=True, extra="forbid")
 
     keepalive_protection_minutes: int = Field(
         default=DEFAULT_PROTECTION_MINUTES,
@@ -67,7 +71,9 @@ def settings(app: Celery) -> Settings:
     """The app's keepalive_ settings, or ImproperlyConfigured naming the
     one that is wrong."""
     configured = {
-        name: app.conf[name] for name in Settings.model_fields if name in app.conf
+        name: value
+        for name, value in app.conf.items()
+        if name.startswith(SETTING_PREFIX)
     }
     try:
         return Settings.model_validate(configured)

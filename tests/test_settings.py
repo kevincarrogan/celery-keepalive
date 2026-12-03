@@ -12,6 +12,9 @@ from tests.conftest import FakeWorker
 # The default protection period, which the check interval must be shorter than.
 PROTECTION_SECONDS = DEFAULT_PROTECTION_MINUTES * 60
 
+# keepalive_dry_run, mistyped.
+MISTYPED_SETTING = "keepalive_dryrun"
+
 
 @pytest.mark.parametrize(
     ("protection_minutes", "reason"),
@@ -80,5 +83,18 @@ def test_a_check_interval_not_shorter_than_protection_stops_the_worker_starting(
             "keepalive_check_interval must be less than the protection period "
             f"({PROTECTION_SECONDS} seconds)",
         ),
+    ):
+        build_step()
+
+
+def test_an_unknown_keepalive_setting_stops_the_worker_starting(
+    worker: FakeWorker,
+    build_step: BuildStep,
+) -> None:
+    worker.app.conf[MISTYPED_SETTING] = True
+
+    with pytest.raises(
+        ImproperlyConfigured,
+        match=re.escape(f"{MISTYPED_SETTING}\n  Extra inputs are not permitted"),
     ):
         build_step()
