@@ -93,6 +93,15 @@ WORKER_STARTED_AT = datetime(2026, 12, 3, 9, 30, tzinfo=UTC)
 # The remote control command that asks a worker its version.
 RUNNING_VERSION_REQUESTED = "keepalive_running_version"
 
+# Why the fake running versions can't find out what is running.
+UNREACHABLE_REASON = "the store is down"
+
+# What a worker logs when a check fails for UNREACHABLE_REASON.
+CHECK_FAILED_MESSAGE = (
+    "celery-keepalive could not check which versions are running, and will "
+    f"try again: {UNREACHABLE_REASON}"
+)
+
 # The command workers broadcast to announce their version to each other.
 VERSION_ANNOUNCED = "keepalive_version_announced"
 
@@ -239,15 +248,28 @@ def channel_traffic(monkeypatch: pytest.MonkeyPatch) -> ChannelTraffic:
     return traffic
 
 
+class RunningVersionsUnreachable(Exception):
+    """Stands in for whatever a project's own running versions raises when it
+    can't find out, such as its store being down."""
+
+
 class VersionsRunning:
     """What the fake running versions says is running, as a test sets it."""
 
     def __init__(self) -> None:
         self._running: dict[str, datetime] = {}
+        self._failures_left = 0
 
     @property
     def running(self) -> dict[str, datetime]:
+        if self._failures_left:
+            self._failures_left -= 1
+            raise RunningVersionsUnreachable(UNREACHABLE_REASON)
         return dict(self._running)
+
+    def fail_next_check(self) -> None:
+        """Plays the next check failing to find out what is running."""
+        self._failures_left += 1
 
     def start(self, version: str, started_at: datetime) -> None:
         """Plays a worker on the version starting at started_at."""
@@ -724,3 +746,50 @@ def test_in_ecs_a_worker_drains_once_the_earliest_worker_on_a_newer_version_answ
         time.sleep(CHECK_INTERVAL_SECONDS)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
+
+
+def test_in_ecs_a_worker_whose_check_fails_checks_again_at_the_next_interval(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    versions_running.start(VERSION, newer_started_at - GRACE_PERIOD)
+    versions_running.start(OTHER_VERSION, newer_started_at)
+    versions_running.fail_next_check()
+
+    build_step()
+    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
+    while consumer.cancelled_queues != QUEUE_NAMES:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(CHECK_INTERVAL_SECONDS)
+
+    assert consumer.cancelled_queues == QUEUE_NAMES
+
+
+def test_in_ecs_a_worker_whose_check_fails_says_so(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    versions_running.start(VERSION, datetime.now(UTC))
+    versions_running.fail_next_check()
+
+    build_step()
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+
+    assert caplog.messages == [CHECK_FAILED_MESSAGE]

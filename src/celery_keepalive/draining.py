@@ -117,10 +117,20 @@ class Draining:
         self._stopped.set()
 
     def _check_until_stopped(self) -> None:
-        """Once drained, the worker has nothing more to check for."""
+        """Once drained, the worker has nothing more to check for. A check
+        that fails, such as one that can't reach the broker, is tried again
+        at the next interval: running versions may be a project's own, so any
+        failure is caught here, at the thread's edge."""
         while not self._stopped.wait(self._check_interval_seconds):
-            if self._drain_if_newer():
-                return
+            try:
+                if self._drain_if_newer():
+                    return
+            except Exception as error:
+                logger.warning(
+                    "celery-keepalive could not check which versions are "
+                    "running, and will try again: %s",
+                    error,
+                )
 
     def _drain_if_newer(self) -> bool:
         """Drains the worker if a newer version has run for the grace period
