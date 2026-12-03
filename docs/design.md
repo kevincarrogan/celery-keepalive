@@ -9,15 +9,19 @@ solves and how to use it, see the [README](../README.md).
 | ----------------- | ------------- | ----------------------------------------------------------------------------------- |
 | `KeepaliveStep`   | `bootstep.py` | The Celery bootstep. Reads the settings, decides whether to run, wires up the rest. |
 | `EcsAgent`        | `agent.py`    | Asks the task's ECS agent to protect the task.                                      |
+| `DryRunAgent`     | `agent.py`    | Stands in for `EcsAgent` in dry run: logs what it would protect.                    |
 | `JobRenewals`     | `renewals.py` | Protects the task as each job starts, and renews it until the job finishes.         |
-| `Draining`        | `draining.py` | Announces the worker's version, and stops it taking jobs when it hears another.     |
+| `Draining`        | `draining.py` | Announces the worker's version, and drains it when it hears another.                |
+| `WorkerDrainer`   | `draining.py` | Stops the worker's consumer taking new jobs.                                        |
+| `DryRunDrainer`   | `draining.py` | Stands in for `WorkerDrainer` in dry run: logs that it would drain.                 |
 | A version channel | `channels.py` | Carries versions between workers. The default uses Celery's remote control.         |
 
 Celery builds the step once per worker, as the worker starts. If
 `ECS_AGENT_URI` isn't set, the step logs that it is disabled and builds
 nothing else. Otherwise it builds `JobRenewals` around an `EcsAgent`, connects
 it to Celery's `task_prerun` and `task_postrun` signals, and, if the worker
-has a version, builds and starts `Draining`.
+has a version, builds and starts `Draining` with a `WorkerDrainer`. In dry
+run, it uses `DryRunAgent` and `DryRunDrainer` instead.
 
 ## Task protection
 
@@ -201,6 +205,8 @@ What each line means:
   of a service.
 - **`draining: heard version …, and this worker is version …`:** the worker
   takes no new jobs, finishes the ones it has, and waits to be replaced.
+- **`would drain: heard version …, and this worker is version …`:** dry run's
+  stand-in for draining. The worker keeps taking jobs.
 
 Common puzzles:
 
