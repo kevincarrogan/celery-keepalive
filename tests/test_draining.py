@@ -62,6 +62,9 @@ CHANNEL_CLASS = "tests.test_draining.RecordingChannel"
 # Where the config finds a drain policy that never drains: NeverDrain, below.
 NEVER_DRAIN_POLICY = "tests.test_draining.NeverDrain"
 
+# Where the config finds a drain policy that always drains: YesToEvery, below.
+YES_TO_EVERY_POLICY = "tests.test_draining.YesToEvery"
+
 # Where the config finds the fake running versions, which the
 # versions_running fixture puts in this module.
 RUNNING_VERSIONS_CLASS = "tests.test_draining.FakeRunningVersions"
@@ -85,6 +88,17 @@ VERSION_ANNOUNCED = "keepalive_version_announced"
 def release_from_image() -> str:
     """Stands in for a project's own way of working out its version."""
     return CONFIGURED_VERSION
+
+
+class YesToEvery:
+    """Stands in for a project's own drain policy, which says yes to every
+    version, even the worker's own."""
+
+    def __init__(self, app: Celery) -> None:
+        pass
+
+    def should_drain(self, heard_version: str, version: str) -> bool:
+        return True
 
 
 class NeverDrain:
@@ -578,3 +592,25 @@ def test_in_ecs_once_drained_a_worker_drains_no_more(
     time.sleep(SEVERAL_CHECKS_SECONDS)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
+
+
+def test_in_ecs_a_worker_keeps_taking_jobs_while_its_own_version_is_the_newest_running(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    versions_running: VersionsRunning,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = RUNNING_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    worker.app.conf.keepalive_drain_policy = YES_TO_EVERY_POLICY
+    own_started_at = datetime.now(UTC) - GRACE_PERIOD
+    versions_running.start(OTHER_VERSION, own_started_at - GRACE_PERIOD)
+    versions_running.start(VERSION, own_started_at)
+
+    build_step()
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+
+    assert consumer.cancelled_queues == []
