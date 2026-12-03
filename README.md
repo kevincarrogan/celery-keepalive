@@ -140,6 +140,32 @@ A worker that has stopped, or crashed, must drop out of `running` on its own.
 celery-keepalive decides from what `running` returns whether this worker
 should drain.
 
+To check your class keeps to the contract, subclass
+`celery_keepalive.testing.RunningVersionsContract` in your pytest suite, and
+give it a `make_running_versions` fixture. Each call stands in for one worker
+starting, so give every call the same backing store, such as the same Redis
+database:
+
+```python
+import pytest
+from celery import Celery
+from celery_keepalive.testing import MakeRunningVersions
+from celery_keepalive.testing import RunningVersionsContract
+
+from myproject.versions import MyRunningVersions
+
+
+class TestMyRunningVersions(RunningVersionsContract):
+    @pytest.fixture
+    def make_running_versions(self) -> MakeRunningVersions:
+        app = Celery(broker="redis://localhost:6379/15")
+        return lambda: MyRunningVersions(app)
+```
+
+The contract's tests check what `running` returns once workers have reported.
+How a stopped worker drops out depends on your class, such as a key expiring,
+so test that yourself.
+
 #### Choosing when to drain
 
 By default, a worker drains for the newest running version, whatever it is.
