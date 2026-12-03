@@ -20,7 +20,8 @@ celery-keepalive uses ECS [task scale-in protection][protection] to stop that:
   [time limit](#recommended-celery-settings), the protection runs out on its
   own, so a broken worker never blocks scaling or deployments for long.
 
-[docs/design.md](docs/design.md) explains how it works.
+[docs/design.md](docs/design.md) explains how it works, and
+[how to debug it](docs/design.md#debugging).
 
 It is a work in progress and hasn't had a release yet.
 
