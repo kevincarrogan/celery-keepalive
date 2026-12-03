@@ -153,11 +153,14 @@ def test_in_ecs_a_starting_worker_announces_its_version(
     assert remote_control.broadcasts == [(VERSION_ANNOUNCED, {"version": VERSION})]
 
 
-def test_a_worker_that_hears_another_version_stops_taking_jobs(
+def test_in_ecs_a_worker_that_hears_another_version_stops_taking_jobs(
+    build_step: BuildStep,
     consumer: FakeConsumer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
     monkeypatch.setenv("GIT_COMMIT", VERSION)
+    build_step()
     # Celery runs a remote control command by looking it up by name.
     handle_command = Panel.data[VERSION_ANNOUNCED]
 
@@ -166,9 +169,13 @@ def test_a_worker_that_hears_another_version_stops_taking_jobs(
     assert consumer.cancelled_queues == QUEUE_NAMES
 
 
-def test_a_worker_with_no_version_keeps_taking_jobs_whatever_it_hears(
+def test_in_ecs_a_worker_with_no_version_keeps_taking_jobs_whatever_it_hears(
+    build_step: BuildStep,
     consumer: FakeConsumer,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    build_step()
     # Celery runs a remote control command by looking it up by name.
     handle_command = Panel.data[VERSION_ANNOUNCED]
 
@@ -193,11 +200,15 @@ def test_in_ecs_a_starting_worker_announces_the_version_its_function_returns(
     ]
 
 
-def test_a_worker_whose_function_returns_a_version_drains_on_hearing_another(
+def test_in_ecs_a_worker_whose_function_returns_a_version_drains_on_hearing_another(
     worker: FakeWorker,
+    build_step: BuildStep,
     consumer: FakeConsumer,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
     worker.app.conf.keepalive_version = VERSION_FUNCTION
+    build_step()
     # Celery runs a remote control command by looking it up by name.
     handle_command = Panel.data[VERSION_ANNOUNCED]
 

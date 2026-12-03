@@ -12,13 +12,11 @@ from celery import Celery
 from celery import bootsteps
 from celery.signals import task_postrun
 from celery.signals import task_prerun
-from celery.worker.control import control_command
 from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic import ValidationError
 from pydantic.alias_generators import to_pascal
 
-from celery_keepalive.channels import VERSION_ANNOUNCED
 from celery_keepalive.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -26,12 +24,6 @@ logger = logging.getLogger(__name__)
 # How long a call to the agent may take before the step gives up on it, so an
 # agent that never answers can't hold up a job.
 AGENT_TIMEOUT_SECONDS = 2
-
-
-def worker_version(app: Celery) -> str | None:
-    """The worker's version, as the function keepalive_version names
-    returns it."""
-    return settings(app).keepalive_version()
 
 
 class TaskConsumer(Protocol):
@@ -185,30 +177,6 @@ class ProtectionReply(BaseModel):
             raise ProtectionFailed(f"{self.failure.reason}: {self.failure.detail}")
         if self.error is not None:
             raise ProtectionFailed(f"{self.error.code}: {self.error.message}")
-
-
-class ControlState(Protocol):
-    """What Celery passes a remote control command about the worker."""
-
-    @property
-    def consumer(self) -> Consumer: ...
-
-
-@control_command(name=VERSION_ANNOUNCED)
-def drain_on_another_version(
-    state: ControlState,
-    version: str,
-    **kwargs: object,
-) -> dict[str, str]:
-    """Stops this worker taking new jobs once another version has started."""
-    own_version = worker_version(state.consumer.app)
-    if own_version is None:
-        return {"ok": "no version, so not draining"}
-    if version == own_version:
-        return {"ok": "same version"}
-
-    stop_taking_jobs(state.consumer)
-    return {"ok": f"draining for version {version}"}
 
 
 def stop_taking_jobs(consumer: Consumer) -> None:
