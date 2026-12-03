@@ -11,6 +11,8 @@ from celery_keepalive.agent import DryRunAgent
 from celery_keepalive.agent import EcsAgent
 from celery_keepalive.draining import Consumer
 from celery_keepalive.draining import Draining
+from celery_keepalive.draining import DryRunDrainer
+from celery_keepalive.draining import WorkerDrainer
 from celery_keepalive.renewals import JobRenewals
 from celery_keepalive.settings import settings
 
@@ -63,11 +65,13 @@ class KeepaliveStep(bootsteps.StartStopStep):
 
         if version is None:
             return
+        drainer = (
+            DryRunDrainer() if configured.keepalive_dry_run else WorkerDrainer(worker)
+        )
         self._draining = Draining(
             version,
             configured.keepalive_version_channel(worker.app),
-            worker,
-            dry_run=configured.keepalive_dry_run,
+            drainer,
         )
         self._draining.start()
 

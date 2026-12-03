@@ -42,21 +42,25 @@ class ConsumingWorker(Protocol):
     def consumer(self) -> Consumer: ...
 
 
+class Drainer(Protocol):
+    """Stops the worker taking new jobs, because it heard another version."""
+
+    def drain(self, heard_version: str, version: str) -> None: ...
+
+
 class Draining:
-    """Announces the worker's version, and stops the worker taking new jobs
-    when it hears another."""
+    """Announces the worker's version, and drains the worker when it hears
+    another."""
 
     def __init__(
         self,
         version: str,
         channel: VersionChannel,
-        worker: ConsumingWorker,
-        dry_run: bool,
+        drainer: Drainer,
     ) -> None:
         self._version = version
         self._channel = channel
-        self._worker = worker
-        self._dry_run = dry_run
+        self._drainer = drainer
 
     def start(self) -> None:
         """Tells the other workers this worker's version, and listens for
@@ -71,26 +75,38 @@ class Draining:
     def _on_version(self, heard_version: str) -> None:
         if heard_version == self._version:
             return
+        self._drainer.drain(heard_version, self._version)
 
-        if self._dry_run:
-            logger.info(
-                "celery-keepalive would drain: heard version %s, and this "
-                "worker is version %s, so it would take no new jobs",
-                heard_version,
-                self._version,
-            )
-            return
 
+class WorkerDrainer:
+    """Stops the worker's consumer taking jobs from any of its queues."""
+
+    def __init__(self, worker: ConsumingWorker) -> None:
+        self._worker = worker
+
+    def drain(self, heard_version: str, version: str) -> None:
+        """Lets running jobs finish, and takes no new ones."""
         logger.info(
             "celery-keepalive draining: heard version %s, and this worker is "
             "version %s, so it takes no new jobs",
             heard_version,
-            self._version,
+            version,
         )
-        stop_taking_jobs(self._worker.consumer)
+
+        consumer = self._worker.consumer
+        for queue in consumer.task_consumer.queues:
+            consumer.call_soon(consumer.cancel_task_queue, queue.name)
 
 
-def stop_taking_jobs(consumer: Consumer) -> None:
-    """Stops the consumer taking jobs from any of its queues."""
-    for queue in consumer.task_consumer.queues:
-        consumer.call_soon(consumer.cancel_task_queue, queue.name)
+class DryRunDrainer:
+    """Stands in for WorkerDrainer in dry run: drains nothing, and logs what
+    it would have done."""
+
+    def drain(self, heard_version: str, version: str) -> None:
+        """Leaves the worker taking jobs."""
+        logger.info(
+            "celery-keepalive would drain: heard version %s, and this worker "
+            "is version %s, so it would take no new jobs",
+            heard_version,
+            version,
+        )
