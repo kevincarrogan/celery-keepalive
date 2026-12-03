@@ -97,6 +97,12 @@ class KeepaliveStep(bootsteps.StartStopStep):
 
         def drain_on_another(heard_version: str) -> None:
             if heard_version != version:
+                logger.info(
+                    "celery-keepalive draining: heard version %s, and this "
+                    "worker is version %s, so it takes no new jobs",
+                    heard_version,
+                    version,
+                )
                 stop_taking_jobs(worker.consumer)
 
         self._channel.listen(drain_on_another)

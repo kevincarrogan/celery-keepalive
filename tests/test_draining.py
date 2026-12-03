@@ -38,6 +38,12 @@ ENABLED_WITH_VERSION_MESSAGE = (
 # A version other than VERSION, as a newer deployment's workers would have.
 OTHER_VERSION = "v2"
 
+# What a worker with VERSION logs when it hears OTHER_VERSION.
+DRAINING_MESSAGE = (
+    f"celery-keepalive draining: heard version {OTHER_VERSION}, and this "
+    f"worker is version {VERSION}, so it takes no new jobs"
+)
+
 # Where the config finds the recording channel, which the
 # announced_versions fixture puts in this module.
 CHANNEL_CLASS = "tests.test_draining.RecordingChannel"
@@ -331,3 +337,22 @@ def test_in_ecs_a_worker_with_a_version_says_so_as_it_starts(
     build_step()
 
     assert caplog.messages == [ENABLED_WITH_VERSION_MESSAGE]
+
+
+def test_in_ecs_a_worker_that_hears_another_version_says_it_is_draining(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    channel_traffic: ChannelTraffic,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
+    build_step()
+    caplog.clear()
+
+    channel_traffic.hear(OTHER_VERSION)
+
+    assert caplog.messages == [DRAINING_MESSAGE]
