@@ -190,7 +190,10 @@ What each line means:
 - **`protected the task for … minutes, for job …`** (debug): a protection,
   first or renewal, that the agent accepted.
 - **`stopped renewing for job …`** (debug): the job finished. The task stays
-  protected until the last protection runs out, unless another job renews it.
+  protected until its last protection runs out, within one protection period,
+  unless another job renews it.
+- **`would protect the task for … minutes, for job …`** (debug): dry run's
+  stand-in for a protection. Nothing was sent to the agent.
 - **`could not protect the task for job …: …`** (warning): the job runs
   regardless, and the next check tries again. The reason comes from the
   agent: `AccessDeniedException` means the task role lacks

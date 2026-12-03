@@ -57,11 +57,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
             if configured.keepalive_dry_run
             else EcsAgent(agent_uri, protection_minutes)
         )
-        self._renewals = JobRenewals(
-            agent,
-            protection_minutes,
-            check_interval_seconds,
-        )
+        self._renewals = JobRenewals(agent, check_interval_seconds)
         task_prerun.connect(self._start_protecting)
         task_postrun.connect(self._stop_protecting)
 

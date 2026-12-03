@@ -33,11 +33,7 @@ WOULD_PROTECT_MESSAGE = (
 )
 
 # What the step logs, at debug, once JOB_ID finishes.
-STOPPED_RENEWING_MESSAGE = (
-    f"celery-keepalive stopped renewing for job {JOB_ID}: the task's "
-    f"protection runs out within {DEFAULT_PROTECTION_MINUTES} minutes, unless "
-    "another job renews it"
-)
+STOPPED_RENEWING_MESSAGE = f"celery-keepalive stopped renewing for job {JOB_ID}"
 
 # Any period other than the default, so the test shows the setting is used.
 CONFIGURED_PROTECTION_MINUTES = DEFAULT_PROTECTION_MINUTES + 3

@@ -23,11 +23,9 @@ class JobRenewals:
     def __init__(
         self,
         protector: Protector,
-        protection_minutes: int,
         check_interval_seconds: float,
     ) -> None:
         self._protector = protector
-        self._protection_minutes = protection_minutes
         self._check_interval_seconds = check_interval_seconds
         # Each running job's "finished" flag, by the task id Celery gives it.
         self._jobs_finished: dict[str, threading.Event] = {}
@@ -49,12 +47,7 @@ class JobRenewals:
         """Stops renewing for the job. Its protection then runs out on its
         own."""
         self._jobs_finished.pop(task_id).set()
-        logger.debug(
-            "celery-keepalive stopped renewing for job %s: the task's protection "
-            "runs out within %d minutes, unless another job renews it",
-            task_id,
-            self._protection_minutes,
-        )
+        logger.debug("celery-keepalive stopped renewing for job %s", task_id)
 
     def _renew_until(self, task_id: str, job_finished: threading.Event) -> None:
         while not job_finished.wait(self._check_interval_seconds):
