@@ -356,3 +356,20 @@ def test_in_ecs_a_worker_that_hears_another_version_says_it_is_draining(
     channel_traffic.hear(OTHER_VERSION)
 
     assert caplog.messages == [DRAINING_MESSAGE]
+
+
+def test_in_ecs_a_worker_that_hears_its_own_version_keeps_taking_jobs(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    channel_traffic: ChannelTraffic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
+    build_step()
+
+    channel_traffic.hear(VERSION)
+
+    assert consumer.cancelled_queues == []
