@@ -1,0 +1,41 @@
+# Publishes to PyPI when a version tag, such as v0.1.0, is pushed. PyPI trusts
+# this workflow through trusted publishing, so no API token is stored.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: uv sync --locked
+      - name: Check the tag matches the package version
+        run: test "${GITHUB_REF_NAME}" = "v$(uv version --short)"
+      - run: just check
+      - run: uv build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/celery-keepalive/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
