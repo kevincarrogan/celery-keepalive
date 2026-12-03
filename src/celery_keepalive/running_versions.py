@@ -94,8 +94,16 @@ class RunningVersion(BaseModel):
 
 
 @inspect_command(name=RUNNING_VERSION_REQUESTED)
-def running_version(state: ControlState, **kwargs: object) -> dict[str, str]:
-    """This worker's version, and when it started."""
-    [(_receiver, answer)] = version_requested.send(sender=state.consumer.app)
+def running_version(
+    state: ControlState,
+    **kwargs: object,
+) -> dict[str, str] | dict[str, None]:
+    """This worker's version, and when it started. A worker with no version
+    never reports one, so it answers that it has none."""
+    answers = version_requested.send(sender=state.consumer.app)
+    if not answers:
+        return {"version": None}
+
+    [(_receiver, answer)] = answers
     # Signals don't carry types: the answer is what report's receiver returns.
     return cast(dict[str, str], answer)

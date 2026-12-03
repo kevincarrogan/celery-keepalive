@@ -837,3 +837,20 @@ def test_in_ecs_a_worker_leaves_out_answers_that_are_not_a_running_version(
         time.sleep(CHECK_INTERVAL_SECONDS)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
+
+
+def test_in_ecs_a_worker_with_no_version_answers_a_request_for_its_running_version_with_none(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    worker.app.conf.keepalive_running_versions = REMOTE_CONTROL_VERSIONS_CLASS
+    build_step()
+    # Celery runs a remote control command by looking it up by name.
+    handle_command = Panel.data[RUNNING_VERSION_REQUESTED]
+
+    reply = handle_command(FakeControlState(consumer))
+
+    assert reply == {"version": None}
