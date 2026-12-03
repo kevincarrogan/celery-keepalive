@@ -1,7 +1,6 @@
 """celery-keepalive's settings, read from the Celery config and checked."""
 
 from collections.abc import Callable
-from typing import Protocol
 from typing import Self
 
 from celery import Celery
@@ -14,6 +13,7 @@ from pydantic import ValidationError
 from pydantic import model_validator
 
 from celery_keepalive.channels import RemoteControlChannel
+from celery_keepalive.channels import VersionChannel
 from celery_keepalive.versions import from_git_commit
 
 DEFAULT_PROTECTION_MINUTES = 2
@@ -23,16 +23,6 @@ MIN_PROTECTION_MINUTES = 1
 MAX_PROTECTION_MINUTES = 2880
 
 DEFAULT_CHECK_INTERVAL_SECONDS = 30
-
-
-class VersionChannel(Protocol):
-    """What workers announce their versions to each other through."""
-
-    def announce(self, version: str) -> None: ...
-
-    def listen(self, on_version: Callable[[str], None]) -> None: ...
-
-    def close(self) -> None: ...
 
 
 class Settings(BaseModel):

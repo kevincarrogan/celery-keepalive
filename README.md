@@ -106,15 +106,17 @@ Workers announce and hear versions through a channel class. The default,
 `celery_keepalive.channels.RemoteControlChannel`, uses Celery's remote
 control. To use something else, such as a record in SSM Parameter Store that
 workers poll, write a class with these methods and give its dotted path in
-`keepalive_version_channel`:
+`keepalive_version_channel`. Subclassing `VersionChannel` lets your type
+checker hold it to the contract:
 
 ```python
 from collections.abc import Callable
 
 from celery import Celery
+from celery_keepalive import VersionChannel
 
 
-class MyVersionChannel:
+class MyVersionChannel(VersionChannel):
     def __init__(self, app: Celery) -> None:
         """Called once per worker, as it starts."""
 

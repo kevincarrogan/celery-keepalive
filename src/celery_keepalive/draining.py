@@ -8,7 +8,7 @@ from typing import Protocol
 import kombu
 from celery import Celery
 
-from celery_keepalive.settings import VersionChannel
+from celery_keepalive.channels import VersionChannel
 
 logger = logging.getLogger(__name__)
 

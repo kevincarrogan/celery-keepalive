@@ -16,7 +16,21 @@ VERSION_ANNOUNCED = "keepalive_version_announced"
 version_heard = Signal(name="keepalive_version_heard")
 
 
-class RemoteControlChannel:
+class VersionChannel(Protocol):
+    """What workers announce their versions to each other through. Built
+    with the worker's Celery app, once per worker, as it starts."""
+
+    def announce(self, version: str) -> None:
+        """Tell the other workers this worker's version."""
+
+    def listen(self, on_version: Callable[[str], None]) -> None:
+        """Call on_version with every version heard from now on."""
+
+    def close(self) -> None:
+        """Stop listening: the worker is stopping."""
+
+
+class RemoteControlChannel(VersionChannel):
     """Announces and hears versions over the broker, with Celery's remote
     control."""
 
