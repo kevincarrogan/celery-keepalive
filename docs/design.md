@@ -86,7 +86,7 @@ Old workers notice that a new version is out and drain, using only the
 Celery broker:
 
 1. Each worker knows the version it is running, from `keepalive_version`
-   (the `GIT_COMMIT` environment variable by default).
+   (a function returning the `GIT_COMMIT` environment variable by default).
 2. When a worker starts, it broadcasts its version to the other workers
    through Celery's remote control.
 3. A worker that hears a version different from its own cancels its queue

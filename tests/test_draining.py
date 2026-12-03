@@ -17,8 +17,11 @@ from tests.conftest import FakeWorker
 # The worker's version, as a deployment would set it.
 VERSION = "v1"
 
-# A version set in the Celery config, not GIT_COMMIT.
+# A version worked out by a function named in the Celery config, not GIT_COMMIT.
 CONFIGURED_VERSION = "release-42"
+
+# Where the config finds that function: release_from_image, below.
+VERSION_FUNCTION = "tests.test_draining.release_from_image"
 
 # A version other than VERSION, as a newer deployment's workers would have.
 OTHER_VERSION = "v2"
@@ -28,6 +31,11 @@ QUEUE_NAMES = ["celery", "reports"]
 
 # The command workers broadcast to announce their version to each other.
 VERSION_ANNOUNCED = "keepalive_version_announced"
+
+
+def release_from_image() -> str:
+    """Stands in for a project's own way of working out its version."""
+    return CONFIGURED_VERSION
 
 
 class FakeRemoteControl(Control):
@@ -142,14 +150,14 @@ def test_a_worker_with_no_version_keeps_taking_jobs_whatever_it_hears(
     assert consumer.cancelled_queues == []
 
 
-def test_in_ecs_a_starting_worker_announces_its_configured_version(
+def test_in_ecs_a_starting_worker_announces_the_version_its_function_returns(
     worker: FakeWorker,
     build_step: BuildStep,
     remote_control: FakeRemoteControl,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
-    worker.app.conf.keepalive_version = CONFIGURED_VERSION
+    worker.app.conf.keepalive_version = VERSION_FUNCTION
 
     build_step()
 
@@ -158,11 +166,11 @@ def test_in_ecs_a_starting_worker_announces_its_configured_version(
     ]
 
 
-def test_a_worker_with_a_configured_version_drains_on_hearing_another(
+def test_a_worker_whose_function_returns_a_version_drains_on_hearing_another(
     worker: FakeWorker,
     consumer: FakeConsumer,
 ) -> None:
-    worker.app.conf.keepalive_version = CONFIGURED_VERSION
+    worker.app.conf.keepalive_version = VERSION_FUNCTION
     # Celery runs a remote control command by looking it up by name.
     handle_command = Panel.data[VERSION_ANNOUNCED]
 

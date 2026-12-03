@@ -12,6 +12,7 @@ from celery import bootsteps
 from celery.exceptions import ImproperlyConfigured
 from celery.signals import task_postrun
 from celery.signals import task_prerun
+from celery.utils.imports import symbol_by_name
 from celery.worker.control import control_command
 
 logger = logging.getLogger(__name__)
@@ -27,16 +28,18 @@ DEFAULT_CHECK_INTERVAL_SECONDS = 30
 # agent that never answers can't hold up a job.
 AGENT_TIMEOUT_SECONDS = 2
 
+# The function keepalive_version names unless it is set.
+DEFAULT_VERSION_FUNCTION = "celery_keepalive.versions.from_git_commit"
+
 # The remote control command a worker broadcasts to announce its version.
 VERSION_ANNOUNCED = "keepalive_version_announced"
 
 
 def worker_version(app: Celery) -> str | None:
-    """The worker's version: keepalive_version, else GIT_COMMIT, else none."""
-    version: str | None = app.conf.get(
-        "keepalive_version",
-        os.environ.get("GIT_COMMIT"),
-    )
+    """The worker's version, as the function keepalive_version names
+    returns it."""
+    version_function = app.conf.get("keepalive_version", DEFAULT_VERSION_FUNCTION)
+    version: str | None = symbol_by_name(version_function)()
     return version
 
 
