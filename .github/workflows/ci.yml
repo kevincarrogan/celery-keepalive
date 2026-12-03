@@ -17,3 +17,20 @@ jobs:
           tool: just
       - run: uv sync --locked
       - run: just check
+
+  # The unit tests on every Python version the package supports.
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: uv sync --locked
+      - run: just test
