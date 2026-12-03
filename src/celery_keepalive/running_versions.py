@@ -8,11 +8,16 @@ from typing import cast
 from celery import Celery
 from celery.utils.dispatch import Signal
 from celery.worker.control import inspect_command
+from pydantic import BaseModel
 
 from celery_keepalive.channels import ControlState
 
 # The remote control command that asks a worker its version.
 RUNNING_VERSION_REQUESTED = "keepalive_running_version"
+
+# How long a worker waits for the others to answer, so a busy broker can't
+# hold up its checks for long.
+REPLY_TIMEOUT_SECONDS = 1
 
 # Sent, with the worker's app as sender, when another worker asks this one
 # its version. The worker's RemoteControlVersions answers.
@@ -52,6 +57,35 @@ class RemoteControlVersions(RunningVersions):
             return {"version": version, "started_at": started_at.isoformat()}
 
         version_requested.connect(answer, sender=self._app, weak=False)
+
+    def running(self) -> Mapping[str, datetime]:
+        """Asks every worker its version, and keeps the earliest start for
+        each version that answers."""
+        replies = self._app.control.broadcast(
+            RUNNING_VERSION_REQUESTED,
+            reply=True,
+            timeout=REPLY_TIMEOUT_SECONDS,
+        )
+
+        earliest_starts: dict[str, datetime] = {}
+        # broadcast returns None only when it doesn't wait for replies.
+        for reply in replies or []:
+            for answer in reply.values():
+                running_version = RunningVersion.model_validate(answer)
+                version = running_version.version
+                started_at = running_version.started_at
+                earliest_starts[version] = min(
+                    started_at,
+                    earliest_starts.get(version, started_at),
+                )
+        return earliest_starts
+
+
+class RunningVersion(BaseModel):
+    """A worker's answer: its version, and when it started."""
+
+    version: str
+    started_at: datetime
 
 
 @inspect_command(name=RUNNING_VERSION_REQUESTED)

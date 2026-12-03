@@ -125,15 +125,21 @@ class NeverDrain:
 
 
 class FakeRemoteControl(Control):
-    """Stands in for Celery's remote control: records broadcasts, sends none."""
+    """Stands in for Celery's remote control: records broadcasts, sends none,
+    and answers each with the workers' replies a test sets."""
 
     def __init__(self, app: Celery) -> None:
         super().__init__(app)
         self._broadcasts: list[tuple[str, dict[str, Any]]] = []
+        self._replies: list[dict[str, Any]] = []
 
     @property
     def broadcasts(self) -> list[tuple[str, dict[str, Any]]]:
         return list(self._broadcasts)
+
+    def reply_with(self, replies: list[dict[str, Any]]) -> None:
+        """Plays the workers answering, each as {hostname: reply}."""
+        self._replies = list(replies)
 
     def broadcast(
         self,
@@ -141,8 +147,9 @@ class FakeRemoteControl(Control):
         arguments: Mapping[str, Any] | None = None,
         *args: Any,
         **kwargs: Any,
-    ) -> None:
+    ) -> list[dict[str, Any]]:
         self._broadcasts.append((command, dict(arguments or {})))
+        return list(self._replies)
 
 
 @dataclass(frozen=True)
@@ -670,3 +677,50 @@ def test_in_ecs_a_worker_answers_a_request_for_its_running_version(
         "version": VERSION,
         "started_at": WORKER_STARTED_AT.isoformat(),
     }
+
+
+def test_in_ecs_a_worker_drains_once_the_earliest_worker_on_a_newer_version_answering_over_remote_control_has_run_for_the_grace_period(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    remote_control: FakeRemoteControl,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = REMOTE_CONTROL_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    earliest_newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    remote_control.reply_with(
+        [
+            {
+                "celery@old": {
+                    "version": VERSION,
+                    "started_at": (
+                        earliest_newer_started_at - GRACE_PERIOD
+                    ).isoformat(),
+                },
+            },
+            {
+                "celery@new-earliest": {
+                    "version": OTHER_VERSION,
+                    "started_at": earliest_newer_started_at.isoformat(),
+                },
+            },
+            {
+                "celery@new-latest": {
+                    "version": OTHER_VERSION,
+                    "started_at": datetime.now(UTC).isoformat(),
+                },
+            },
+        ],
+    )
+
+    build_step()
+    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
+    while consumer.cancelled_queues != QUEUE_NAMES:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(CHECK_INTERVAL_SECONDS)
+
+    assert consumer.cancelled_queues == QUEUE_NAMES
