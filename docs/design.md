@@ -159,8 +159,17 @@ workers the same way. No deploy pipeline step or AWS API call is needed.
 
 The catch is a release whose new workers start, announce themselves, then
 crash: the old workers have already drained. Jobs wait on the queue until ECS
-rolls back or a fixed release is deployed. A later version could wait until
-it has heard a new version for a while before draining.
+rolls back or a fixed release is deployed.
+
+Waiting to drain until the new version has been heard for a while would need
+workers to keep announcing, and then each worker hears every other version,
+old as well as new. Telling newer from older would turn announcements into a
+record of which versions are running, which is a different design from the
+one-off announcements here.
+
+Not yet checked: whether an ECS circuit breaker rollback replaces the old
+workers that drained, or keeps them. A drained worker never takes jobs again,
+so if ECS keeps them, jobs wait until the next deployment.
 
 ```mermaid
 sequenceDiagram
