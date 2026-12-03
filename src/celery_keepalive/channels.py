@@ -22,6 +22,8 @@ class RemoteControlChannel:
 
     def __init__(self, app: Celery) -> None:
         self._app = app
+        # The signal receivers listen connected, for close to disconnect.
+        self._receivers: list[Callable[..., None]] = []
 
     def announce(self, version: str) -> None:
         """Tells every worker on the broker this worker's version."""
@@ -38,6 +40,13 @@ class RemoteControlChannel:
 
         # Held strongly, since nothing else keeps receive alive.
         version_heard.connect(receive, sender=self._app, weak=False)
+        self._receivers.append(receive)
+
+    def close(self) -> None:
+        """Stops hearing versions: the worker is stopping."""
+        for receive in self._receivers:
+            version_heard.disconnect(receive, sender=self._app)
+        self._receivers.clear()
 
 
 class ControlConsumer(Protocol):

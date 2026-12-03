@@ -108,6 +108,10 @@ class ChannelTraffic:
     def listen(self, on_version: Callable[[str], None]) -> None:
         self._listeners.append(on_version)
 
+    def stop_listening(self, on_version: Callable[[str], None]) -> None:
+        if on_version in self._listeners:
+            self._listeners.remove(on_version)
+
     def hear(self, version: str) -> None:
         """Plays another worker announcing its version."""
         for on_version in self._listeners:
@@ -123,13 +127,18 @@ def channel_traffic(monkeypatch: pytest.MonkeyPatch) -> ChannelTraffic:
         """Stands in for a project's own channel, carrying its traffic."""
 
         def __init__(self, app: Celery) -> None:
-            pass
+            self._listeners: list[Callable[[str], None]] = []
 
         def announce(self, version: str) -> None:
             traffic.announce(version)
 
         def listen(self, on_version: Callable[[str], None]) -> None:
+            self._listeners.append(on_version)
             traffic.listen(on_version)
+
+        def close(self) -> None:
+            for on_version in self._listeners:
+                traffic.stop_listening(on_version)
 
     monkeypatch.setattr(
         sys.modules[__name__],
@@ -259,3 +268,41 @@ def test_in_ecs_a_worker_whose_channel_hears_another_version_stops_taking_jobs(
     channel_traffic.hear(OTHER_VERSION)
 
     assert consumer.cancelled_queues == QUEUE_NAMES
+
+
+def test_in_ecs_once_its_worker_stops_a_worker_no_longer_drains(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    channel_traffic: ChannelTraffic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_version_channel = CHANNEL_CLASS
+    step = build_step()
+    # As Celery does when the worker stops.
+    step.stop(worker)
+
+    channel_traffic.hear(OTHER_VERSION)
+
+    assert consumer.cancelled_queues == []
+
+
+def test_in_ecs_once_its_worker_stops_a_worker_hearing_over_remote_control_no_longer_drains(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    step = build_step()
+    # As Celery does when the worker stops.
+    step.stop(worker)
+    # Celery runs a remote control command by looking it up by name.
+    handle_command = Panel.data[VERSION_ANNOUNCED]
+
+    handle_command(FakeControlState(consumer), version=OTHER_VERSION)
+
+    assert consumer.cancelled_queues == []

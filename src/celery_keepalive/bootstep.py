@@ -17,6 +17,7 @@ from pydantic import ConfigDict
 from pydantic import ValidationError
 from pydantic.alias_generators import to_pascal
 
+from celery_keepalive.settings import VersionChannel
 from celery_keepalive.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,8 @@ class KeepaliveStep(bootsteps.StartStopStep):
 
     def __init__(self, worker: Worker, **kwargs: object) -> None:
         configured = settings(worker.app)
+        # The channel the worker hears versions through, once it listens.
+        self._channel: VersionChannel | None = None
         self._protection_minutes = configured.keepalive_protection_minutes
         self._check_interval_seconds = configured.keepalive_check_interval
 
@@ -81,19 +84,22 @@ class KeepaliveStep(bootsteps.StartStopStep):
         version = configured.keepalive_version()
         if version is None:
             return
-        channel = configured.keepalive_version_channel(worker.app)
-        channel.announce(version)
+        self._channel = configured.keepalive_version_channel(worker.app)
+        self._channel.announce(version)
 
         def drain_on_another(heard_version: str) -> None:
             if heard_version != version:
                 stop_taking_jobs(worker.consumer)
 
-        channel.listen(drain_on_another)
+        self._channel.listen(drain_on_another)
 
     def stop(self, worker: Worker) -> None:
-        """Takes on no new jobs once the worker stops. Jobs still running,
-        as in a warm shutdown, keep renewing until they finish."""
+        """Takes on no new jobs once the worker stops, and stops hearing
+        versions. Jobs still running, as in a warm shutdown, keep renewing
+        until they finish."""
         task_prerun.disconnect(self._start_protecting)
+        if self._channel is not None:
+            self._channel.close()
 
     def _start_protecting(self, task_id: str, **kwargs: object) -> None:
         self._protect()
