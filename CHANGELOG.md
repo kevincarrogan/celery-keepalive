@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
 ### Added
 
 - `KeepaliveStep`, a Celery bootstep that protects the worker's ECS task from
@@ -21,3 +23,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   brokers without remote control.
 - Logging of start-up, draining and failed protections, with each protection
   and each job's end at debug.
+
+[Unreleased]: https://github.com/kevincarrogan/celery-keepalive/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kevincarrogan/celery-keepalive/releases/tag/v0.1.0

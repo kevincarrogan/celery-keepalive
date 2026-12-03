@@ -20,10 +20,11 @@ celery-keepalive uses ECS [task scale-in protection][protection] to stop that:
   [time limit](#recommended-celery-settings), the protection runs out on its
   own, so a broken worker never blocks scaling or deployments for long.
 
-[docs/design.md](docs/design.md) explains how it works, and
-[how to debug it](docs/design.md#debugging).
+[docs/design.md](https://github.com/kevincarrogan/celery-keepalive/blob/main/docs/design.md) explains how it works, and
+[how to debug it](https://github.com/kevincarrogan/celery-keepalive/blob/main/docs/design.md#debugging).
 
-It is a work in progress and hasn't had a release yet.
+It is in early development, so its settings and interfaces may still change
+before 1.0.
 
 [protection]: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-scale-in-protection.html
 
@@ -196,4 +197,4 @@ so it needs Docker running. `just test` runs only the unit tests, without it.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/kevincarrogan/celery-keepalive/blob/main/LICENSE)
