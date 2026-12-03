@@ -1,6 +1,5 @@
 import logging
 import os
-import threading
 from collections.abc import Callable
 from collections.abc import Sequence
 from typing import Protocol
@@ -12,7 +11,7 @@ from celery.signals import task_postrun
 from celery.signals import task_prerun
 
 from celery_keepalive.agent import EcsAgent
-from celery_keepalive.agent import ProtectionFailed
+from celery_keepalive.renewals import JobRenewals
 from celery_keepalive.settings import VersionChannel
 from celery_keepalive.settings import settings
 
@@ -59,26 +58,28 @@ class KeepaliveStep(bootsteps.StartStopStep):
         configured = settings(worker.app)
         # The channel the worker hears versions through, once it listens.
         self._channel: VersionChannel | None = None
-        self._protection_minutes = configured.keepalive_protection_minutes
-        self._check_interval_seconds = configured.keepalive_check_interval
+        protection_minutes = configured.keepalive_protection_minutes
+        check_interval_seconds = configured.keepalive_check_interval
 
         agent_uri = os.environ.get("ECS_AGENT_URI")
         if agent_uri is None:
             logger.info("celery-keepalive disabled: ECS_AGENT_URI is not set")
             return
-        self._agent = EcsAgent(agent_uri, self._protection_minutes)
 
         version = configured.keepalive_version()
         logger.info(
             "celery-keepalive enabled: protecting for %d minutes, renewing "
             "every %g seconds, %s",
-            self._protection_minutes,
-            self._check_interval_seconds,
+            protection_minutes,
+            check_interval_seconds,
             "with no version" if version is None else f"as version {version}",
         )
 
-        # Each running job's "finished" flag, by the task id Celery gives it.
-        self._jobs_finished: dict[str, threading.Event] = {}
+        self._renewals = JobRenewals(
+            EcsAgent(agent_uri, protection_minutes),
+            protection_minutes,
+            check_interval_seconds,
+        )
         task_prerun.connect(self._start_protecting)
         task_postrun.connect(self._stop_protecting)
 
@@ -108,46 +109,10 @@ class KeepaliveStep(bootsteps.StartStopStep):
             self._channel.close()
 
     def _start_protecting(self, task_id: str, **kwargs: object) -> None:
-        self._protect(task_id)
-
-        job_finished = threading.Event()
-        self._jobs_finished[task_id] = job_finished
-        threading.Thread(
-            target=self._renew_until,
-            args=(task_id, job_finished),
-            daemon=True,
-        ).start()
-
-    def _renew_until(self, task_id: str, job_finished: threading.Event) -> None:
-        while not job_finished.wait(self._check_interval_seconds):
-            self._protect(task_id)
+        self._renewals.start(task_id)
 
     def _stop_protecting(self, task_id: str, **kwargs: object) -> None:
-        self._jobs_finished.pop(task_id).set()
-        logger.debug(
-            "celery-keepalive stopped renewing for job %s: the task's protection "
-            "runs out within %d minutes, unless another job renews it",
-            task_id,
-            self._protection_minutes,
-        )
-
-    def _protect(self, task_id: str) -> None:
-        """Asks the agent to protect the task for the job. If it fails, the
-        job runs regardless and the next check tries again."""
-        try:
-            self._agent.protect()
-        except ProtectionFailed as error:
-            logger.warning(
-                "celery-keepalive could not protect the task for job %s: %s",
-                task_id,
-                error,
-            )
-            return
-        logger.debug(
-            "celery-keepalive protected the task for %d minutes, for job %s",
-            self._protection_minutes,
-            task_id,
-        )
+        self._renewals.finish(task_id)
 
 
 def stop_taking_jobs(consumer: Consumer) -> None:
