@@ -1,4 +1,4 @@
-from celery_keepalive.bootstep import DEFAULT_PROTECTION_MINUTES
 from celery_keepalive.bootstep import KeepaliveStep
+from celery_keepalive.settings import DEFAULT_PROTECTION_MINUTES
 
 __all__ = ["DEFAULT_PROTECTION_MINUTES", "KeepaliveStep"]
