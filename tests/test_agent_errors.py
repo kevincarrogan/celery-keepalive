@@ -59,7 +59,7 @@ AGENT_ERROR_WARNING = (
 )
 
 NOT_JSON_WARNING = (
-    "celery-keepalive could not protect the task: the agent's reply was not JSON"
+    "celery-keepalive could not protect the task: the agent's reply was not understood"
 )
 
 # How long a silent agent keeps a request waiting: far longer than the step
