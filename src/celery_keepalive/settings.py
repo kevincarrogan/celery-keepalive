@@ -42,6 +42,8 @@ class Settings(BaseModel):
         gt=0,
     )
 
+    keepalive_dry_run: bool = Field(default=False, strict=True)
+
     keepalive_version: ImportString[Callable[[], str | None]] = Field(
         default=from_git_commit,
     )

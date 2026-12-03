@@ -10,10 +10,10 @@ logger = logging.getLogger(__name__)
 
 
 class Protector(Protocol):
-    """Protects the task for the protection period, or raises
+    """Protects the task for the protection period, for a job, or raises
     ProtectionFailed."""
 
-    def protect(self) -> None: ...
+    def protect(self, task_id: str) -> None: ...
 
 
 class JobRenewals:
@@ -64,16 +64,10 @@ class JobRenewals:
         """If protecting fails, the job runs regardless and the next check
         tries again."""
         try:
-            self._protector.protect()
+            self._protector.protect(task_id)
         except ProtectionFailed as error:
             logger.warning(
                 "celery-keepalive could not protect the task for job %s: %s",
                 task_id,
                 error,
             )
-            return
-        logger.debug(
-            "celery-keepalive protected the task for %d minutes, for job %s",
-            self._protection_minutes,
-            task_id,
-        )

@@ -25,6 +25,13 @@ PROTECTED_MESSAGE = (
     f"minutes, for job {JOB_ID}"
 )
 
+# What the step logs, at debug, in dry run, where it would protect the task
+# for JOB_ID.
+WOULD_PROTECT_MESSAGE = (
+    f"celery-keepalive would protect the task for {DEFAULT_PROTECTION_MINUTES} "
+    f"minutes, for job {JOB_ID}"
+)
+
 # What the step logs, at debug, once JOB_ID finishes.
 STOPPED_RENEWING_MESSAGE = (
     f"celery-keepalive stopped renewing for job {JOB_ID}: the task's "
@@ -229,3 +236,43 @@ def test_in_ecs_a_finished_job_logs_at_debug_that_it_stopped_renewing(
         for record in caplog.records
         if record.levelno == logging.DEBUG
     ] == [STOPPED_RENEWING_MESSAGE]
+
+
+def test_in_ecs_in_dry_run_a_starting_job_sends_nothing_to_the_agent(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    httpserver.expect_request(PROTECTION_PATH, method="PUT").respond_with_json({})
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    worker.app.conf.keepalive_dry_run = True
+    build_step()
+
+    task_prerun.send(sender=None, task_id=JOB_ID)
+    task_postrun.send(sender=None, task_id=JOB_ID)
+
+    assert httpserver.log == []
+
+
+def test_in_ecs_in_dry_run_each_protection_logs_at_debug_that_it_would_protect(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", ECS_AGENT_URI)
+    worker.app.conf.keepalive_dry_run = True
+    build_step()
+    caplog.set_level(logging.DEBUG)
+
+    task_prerun.send(sender=None, task_id=JOB_ID)
+    debug_messages_while_running = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.DEBUG
+    ]
+    # Finishes the job, so it stops renewing.
+    task_postrun.send(sender=None, task_id=JOB_ID)
+
+    assert debug_messages_while_running == [WOULD_PROTECT_MESSAGE]

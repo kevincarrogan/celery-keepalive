@@ -1,12 +1,15 @@
 """The ECS agent in each task, which protects the task from scale-in."""
 
 import json
+import logging
 import urllib.request
 
 from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic import ValidationError
 from pydantic.alias_generators import to_pascal
+
+logger = logging.getLogger(__name__)
 
 # How long a call to the agent may take before it is given up on, so an agent
 # that never answers can't hold up a job.
@@ -20,9 +23,9 @@ class EcsAgent:
         self._protection_url = f"{agent_uri}/task-protection/v1/state"
         self._protection_minutes = protection_minutes
 
-    def protect(self) -> None:
-        """Protects the task for the next protection_minutes, or raises
-        ProtectionFailed."""
+    def protect(self, task_id: str) -> None:
+        """Protects the task for the next protection_minutes, for the job, or
+        raises ProtectionFailed."""
         body = {
             "ProtectionEnabled": True,
             "ExpiresInMinutes": self._protection_minutes,
@@ -48,6 +51,27 @@ class EcsAgent:
         except ValidationError as error:
             raise ProtectionFailed("the agent's reply was not understood") from error
         reply.raise_for_reported_problem()
+        logger.debug(
+            "celery-keepalive protected the task for %d minutes, for job %s",
+            self._protection_minutes,
+            task_id,
+        )
+
+
+class DryRunAgent:
+    """Stands in for EcsAgent in dry run: protects nothing, and logs what it
+    would have done."""
+
+    def __init__(self, protection_minutes: int) -> None:
+        self._protection_minutes = protection_minutes
+
+    def protect(self, task_id: str) -> None:
+        """Leaves the task as it is."""
+        logger.debug(
+            "celery-keepalive would protect the task for %d minutes, for job %s",
+            self._protection_minutes,
+            task_id,
+        )
 
 
 class ProtectionFailed(Exception):

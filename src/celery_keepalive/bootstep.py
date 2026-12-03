@@ -7,6 +7,7 @@ from celery import bootsteps
 from celery.signals import task_postrun
 from celery.signals import task_prerun
 
+from celery_keepalive.agent import DryRunAgent
 from celery_keepalive.agent import EcsAgent
 from celery_keepalive.draining import Consumer
 from celery_keepalive.draining import Draining
@@ -51,8 +52,13 @@ class KeepaliveStep(bootsteps.StartStopStep):
             "with no version" if version is None else f"as version {version}",
         )
 
+        agent = (
+            DryRunAgent(protection_minutes)
+            if configured.keepalive_dry_run
+            else EcsAgent(agent_uri, protection_minutes)
+        )
         self._renewals = JobRenewals(
-            EcsAgent(agent_uri, protection_minutes),
+            agent,
             protection_minutes,
             check_interval_seconds,
         )
