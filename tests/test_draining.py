@@ -102,6 +102,10 @@ CHECK_FAILED_MESSAGE = (
     f"try again: {UNREACHABLE_REASON}"
 )
 
+# What kombu replies for a worker without celery-keepalive, which doesn't know
+# the command.
+UNKNOWN_COMMAND_REPLY = {"error": f"KeyError('{RUNNING_VERSION_REQUESTED}')"}
+
 # The command workers broadcast to announce their version to each other.
 VERSION_ANNOUNCED = "keepalive_version_announced"
 
@@ -793,3 +797,43 @@ def test_in_ecs_a_worker_whose_check_fails_says_so(
     time.sleep(SEVERAL_CHECKS_SECONDS)
 
     assert caplog.messages == [CHECK_FAILED_MESSAGE]
+
+
+def test_in_ecs_a_worker_leaves_out_answers_that_are_not_a_running_version(
+    worker: FakeWorker,
+    build_step: BuildStep,
+    consumer: FakeConsumer,
+    remote_control: FakeRemoteControl,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECS_AGENT_URI", "http://ecs-agent")
+    monkeypatch.setenv("GIT_COMMIT", VERSION)
+    worker.app.conf.keepalive_running_versions = REMOTE_CONTROL_VERSIONS_CLASS
+    worker.app.conf.keepalive_check_interval = CHECK_INTERVAL_SECONDS
+    newer_started_at = datetime.now(UTC) - GRACE_PERIOD
+    remote_control.reply_with(
+        [
+            {
+                "celery@old": {
+                    "version": VERSION,
+                    "started_at": (newer_started_at - GRACE_PERIOD).isoformat(),
+                },
+            },
+            {"celery@other-app": UNKNOWN_COMMAND_REPLY},
+            {
+                "celery@new": {
+                    "version": OTHER_VERSION,
+                    "started_at": newer_started_at.isoformat(),
+                },
+            },
+        ],
+    )
+
+    build_step()
+    deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
+    while consumer.cancelled_queues != QUEUE_NAMES:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(CHECK_INTERVAL_SECONDS)
+
+    assert consumer.cancelled_queues == QUEUE_NAMES

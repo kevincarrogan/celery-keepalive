@@ -9,6 +9,7 @@ from celery import Celery
 from celery.utils.dispatch import Signal
 from celery.worker.control import inspect_command
 from pydantic import BaseModel
+from pydantic import ValidationError
 
 from celery_keepalive.channels import ControlState
 
@@ -60,7 +61,8 @@ class RemoteControlVersions(RunningVersions):
 
     def running(self) -> Mapping[str, datetime]:
         """Asks every worker its version, and keeps the earliest start for
-        each version that answers."""
+        each version that answers. An answer that isn't a version, such as
+        an error from a worker without celery-keepalive, is left out."""
         replies = self._app.control.broadcast(
             RUNNING_VERSION_REQUESTED,
             reply=True,
@@ -71,7 +73,10 @@ class RemoteControlVersions(RunningVersions):
         # broadcast returns None only when it doesn't wait for replies.
         for reply in replies or []:
             for answer in reply.values():
-                running_version = RunningVersion.model_validate(answer)
+                try:
+                    running_version = RunningVersion.model_validate(answer)
+                except ValidationError:
+                    continue
                 version = running_version.version
                 started_at = running_version.started_at
                 earliest_starts[version] = min(
