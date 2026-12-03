@@ -63,6 +63,7 @@ def protect_requests(agent_admin_url: str) -> ProtectRequests:
                 {"matchesJsonPath": "$[?(@.ProtectionEnabled == true)]"},
             ],
         }
+
         request = urllib.request.Request(
             f"{agent_admin_url}/requests/count",
             data=json.dumps(query).encode(),

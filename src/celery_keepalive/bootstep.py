@@ -43,15 +43,18 @@ class KeepaliveStep(bootsteps.StartStopStep):
         configured = settings(worker.app)
         self._protection_minutes = configured.keepalive_protection_minutes
         self._check_interval_seconds = configured.keepalive_check_interval
+
         agent_uri = os.environ.get("ECS_AGENT_URI")
         if agent_uri is None:
             logger.info("celery-keepalive disabled: ECS_AGENT_URI is not set")
             return
         self._protection_url = f"{agent_uri}/task-protection/v1/state"
+
         # Each running job's "finished" flag, by the task id Celery gives it.
         self._jobs_finished: dict[str, threading.Event] = {}
         task_prerun.connect(self._start_protecting)
         task_postrun.connect(self._stop_protecting)
+
         version = configured.keepalive_version()
         if version is None:
             return
@@ -64,6 +67,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
 
     def _start_protecting(self, task_id: str, **kwargs: object) -> None:
         self._protect()
+
         job_finished = threading.Event()
         self._jobs_finished[task_id] = job_finished
         threading.Thread(
@@ -98,6 +102,7 @@ class KeepaliveStep(bootsteps.StartStopStep):
             headers={"Content-Type": "application/json"},
             method="PUT",
         )
+
         with urllib.request.urlopen(request, timeout=AGENT_TIMEOUT_SECONDS) as reply:
             try:
                 parsed = json.load(reply)
@@ -153,6 +158,7 @@ def drain_on_another_version(
         return {"ok": "no version, so not draining"}
     if version == own_version:
         return {"ok": "same version"}
+
     consumer = state.consumer
     for queue in consumer.task_consumer.queues:
         consumer.call_soon(consumer.cancel_task_queue, queue.name)
