@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- `celery_keepalive.testing.RunningVersionsContract`: contract tests to
+  subclass in your pytest suite, to check a running versions class of your
+  own keeps to the contract.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added
