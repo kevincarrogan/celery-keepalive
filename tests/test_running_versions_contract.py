@@ -3,6 +3,13 @@ contract."""
 
 import pytest
 
+from celery_keepalive.testing import RunningVersionsContract
+
+# Every test the contract runs.
+CONTRACT_TESTS = sorted(
+    name for name in vars(RunningVersionsContract) if name.startswith("test_")
+)
+
 # The start of every test module the tests below run, as a project's own suite
 # would begin.
 CONTRACT_TEST_IMPORTS = """
@@ -98,6 +105,27 @@ class TestInventsAVersion(RunningVersionsContract):
         return lambda: InventsAVersion(store)
 """
 
+# A class that keeps to the contract, and its contract tests.
+KEEPS_TO_THE_CONTRACT = """
+class KeepsToTheContract:
+    def __init__(self, store):
+        self._store = store
+
+    def report(self, version, started_at):
+        earliest = min(started_at, self._store.get(version, started_at))
+        self._store[version] = earliest
+
+    def running(self):
+        return dict(self._store)
+
+
+class TestKeepsToTheContract(RunningVersionsContract):
+    @pytest.fixture
+    def make_running_versions(self):
+        store = {}
+        return lambda: KeepsToTheContract(store)
+"""
+
 
 def test_a_class_whose_running_ignores_reports_fails_the_contract(
     pytester: pytest.Pytester,
@@ -141,3 +169,17 @@ def test_a_class_that_invents_a_version_fails_the_contract(
 
     report = run.matchreport("test_nothing_is_running_before_a_worker_reports")
     assert report.outcome == "failed"
+
+
+def test_a_class_that_keeps_to_the_contract_passes_every_contract_test(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makepyfile(CONTRACT_TEST_IMPORTS + KEEPS_TO_THE_CONTRACT)
+
+    run = pytester.inline_run()
+
+    passed, skipped, failed = run.listoutcomes()
+    assert (skipped, failed) == ([], [])
+    assert sorted(report.location[2] for report in passed) == [
+        f"TestKeepsToTheContract.{name}" for name in CONTRACT_TESTS
+    ]
